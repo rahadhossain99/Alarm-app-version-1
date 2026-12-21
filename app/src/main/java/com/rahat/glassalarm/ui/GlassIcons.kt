@@ -13,8 +13,8 @@ object GlassIcons {
     val AlarmClock: ImageVector by lazy {
         ImageVector.Builder("AlarmClock", 24.dp, 24.dp, 24f, 24f).apply {
             path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-                moveTo(12f, 21f); reflectiveQuadTo(5f, 21f, 5f, 13f); reflectiveQuadTo(5f, 5f, 12f, 5f)
-                reflectiveQuadTo(19f, 5f, 19f, 13f); reflectiveQuadTo(19f, 21f, 12f, 21f)
+                moveTo(12f, 21f); quadTo(5f, 21f, 5f, 13f); quadTo(5f, 5f, 12f, 5f)
+                quadTo(19f, 5f, 19f, 13f); quadTo(19f, 21f, 12f, 21f)
             }
             path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
                 moveTo(5f, 3f); lineTo(2.5f, 5.5f)
