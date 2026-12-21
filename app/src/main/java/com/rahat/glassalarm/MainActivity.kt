@@ -44,6 +44,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -143,6 +147,8 @@ class MainActivity : ComponentActivity() {
             var selectedTab by remember { mutableStateOf(AlarmTab.ALARMS) }
             var showEditor by remember { mutableStateOf(false) }
             var editingAlarm by remember { mutableStateOf<AlarmItem?>(null) }
+            var headerCollapsed by remember { mutableStateOf(false) }
+            LaunchedEffect(selectedTab) { headerCollapsed = false }
 
             // Dynamically sync status & navigation bar icon polarity with in-app darkTheme!
             DisposableEffect(settings.darkTheme) {
@@ -177,8 +183,35 @@ class MainActivity : ComponentActivity() {
                     label = "surfaceColor"
                 )
 
+                val pageScale by animateFloatAsState(
+                    targetValue = if (showEditor) 0.935f else 1f,
+                    animationSpec = AppleMotion.tabSlide(),
+                    label = "pageSheetScale"
+                )
+                val pageCorner by animateDpAsState(
+                    targetValue = if (showEditor) 26.dp else 0.dp,
+                    animationSpec = AppleMotion.tabSlide(),
+                    label = "pageSheetCorner"
+                )
+                val pageScrimAlpha by animateFloatAsState(
+                    targetValue = if (showEditor) 0.24f else 0f,
+                    animationSpec = tween(220),
+                    label = "pageSheetScrim"
+                )
+
                 CompositionLocalProvider(LocalAppleHaptics provides haptics) {
-                    Box(modifier = Modifier.fillMaxSize().background(currentSurface)) {
+                    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = pageScale
+                                    scaleY = pageScale
+                                    translationY = if (showEditor) 10.dp.toPx() else 0f
+                                }
+                                .clip(RoundedCornerShape(pageCorner))
+                                .background(currentSurface)
+                        ) {
                         // Recorded Content Layer with Directional Spring Tab Transitions!
                         Box(modifier = Modifier.fillMaxSize().recordBackdrop(backdrop)) {
                             AnimatedContent(
@@ -208,6 +241,7 @@ class MainActivity : ComponentActivity() {
                                         alarms = alarms,
                                         settings = settings,
                                         topInsets = topInsets,
+                                        onScrollCollapsedChange = { headerCollapsed = it },
                                         canScheduleExact = canScheduleExact,
                                         onRequestExactPermission = {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -280,6 +314,7 @@ class MainActivity : ComponentActivity() {
                                         selectedUri = settings.selectedRingtoneUri,
                                         playingUri = playingUri,
                                         topInsets = topInsets,
+                                        onScrollCollapsedChange = { headerCollapsed = it },
                                         onSelectAndTogglePlay = { tone ->
                                             val newSettings = settings.copy(
                                                 selectedRingtoneUri = tone.uriString,
@@ -301,6 +336,7 @@ class MainActivity : ComponentActivity() {
                                         settings = settings,
                                         glassConfig = glassConfig,
                                         topInsets = topInsets,
+                                        onScrollCollapsedChange = { headerCollapsed = it },
                                         onSettingsChange = { updated ->
                                             settings = updated
                                             AlarmStore.saveSettings(context, updated)
@@ -327,9 +363,9 @@ class MainActivity : ComponentActivity() {
 
                         // Contextual Single-Row Top Header Pill (zero overlap!)
                         val (headerIcon, headerTitle) = when (selectedTab) {
-                            AlarmTab.ALARMS -> GlassIcons.Bell to "গ্লাস অ্যালার্ম"
-                            AlarmTab.SOUNDS -> GlassIcons.MusicTone to "সাউন্ড"
-                            AlarmTab.SETTINGS -> GlassIcons.SettingsGear to "সেটিংস"
+                            AlarmTab.ALARMS -> GlassIcons.Bell to (if (headerCollapsed) "অ্যালার্ম" else "গ্লাস অ্যালার্ম")
+                            AlarmTab.SOUNDS -> GlassIcons.MusicTone to (if (headerCollapsed) "সাউন্ড স্টুডিও" else "গ্লাস অ্যালার্ম")
+                            AlarmTab.SETTINGS -> GlassIcons.SettingsGear to (if (headerCollapsed) "সেটিংস" else "গ্লাস অ্যালার্ম")
                         }
 
                         Row(
@@ -451,7 +487,17 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // Add / Edit Alarm Modal Sheet
+                        } // End scaled iOS PageSheet backdrop container
+
+                        if (pageScrimAlpha > 0.005f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = pageScrimAlpha))
+                            )
+                        }
+
+                        // Add / Edit Alarm Modal Sheet (iOS UIModalPresentationPageSheet)
                         if (showEditor) {
                             AddEditAlarmSheet(
                                 editingAlarm = editingAlarm,

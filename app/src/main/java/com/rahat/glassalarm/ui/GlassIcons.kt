@@ -136,4 +136,17 @@ object GlassIcons {
             }
         }.build()
     }
+
+    val ChevronRight: ImageVector by lazy {
+        ImageVector.Builder("ChevronRight", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.4f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(9f, 6f); lineTo(15.5f, 12f); lineTo(9f, 18f)
+            }
+        }.build()
+    }
 }

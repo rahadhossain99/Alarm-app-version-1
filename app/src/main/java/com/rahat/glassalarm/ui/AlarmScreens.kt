@@ -34,6 +34,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +93,7 @@ fun AlarmsListTab(
     alarms: List<AlarmItem>,
     settings: AlarmSettings,
     topInsets: TopBarInsets,
+    onScrollCollapsedChange: (Boolean) -> Unit = {},
     canScheduleExact: Boolean,
     onRequestExactPermission: () -> Unit,
     onToggleAlarm: (AlarmItem, Boolean) -> Unit,
@@ -102,8 +109,16 @@ fun AlarmsListTab(
     val countdownText = nextEnabled?.let { AlarmFormatters.formatTimeUntilBn(AlarmFormatters.nextTriggerMillis(it)) }
         ?: "কোনো অ্যালার্ম চালু নেই"
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+            .distinctUntilChanged()
+            .collect { onScrollCollapsedChange(it) }
+    }
+
     AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.background)) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = GlassHeaderMetrics.HorizontalMargin,
@@ -113,9 +128,21 @@ fun AlarmsListTab(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Animated Countdown Header + Summary Chips
+            // iOS 26 Large Bold Title + Animated Countdown Subtitle + Summary Chips
             item(key = "countdown_header") {
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                    Text(
+                        text = "অ্যালার্ম",
+                        style = TextStyle(
+                            color = colors.ink,
+                            fontSize = 34.sp,
+                            lineHeight = 40.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.6).sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
+                    Spacer(Modifier.height(4.dp))
                     AnimatedContent(
                         targetState = countdownText,
                         transitionSpec = {
@@ -127,10 +154,10 @@ fun AlarmsListTab(
                         Text(
                             text = text,
                             style = TextStyle(
-                                color = colors.ink,
-                                fontSize = 23.sp,
-                                lineHeight = 31.sp,
-                                fontWeight = FontWeight.Bold,
+                                color = colors.secondary,
+                                fontSize = 15.5.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Medium,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)
                             )
                         )
@@ -363,6 +390,16 @@ private fun SwipeableAlarmCard(
                 )
                 .clip(RoundedCornerShape(22.dp))
                 .background(cardBrush)
+                .drawBehind {
+                    if (alarm.enabled && colors.isLight) {
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.85f),
+                            start = Offset(24f, 1f),
+                            end = Offset(size.width - 24f, 1f),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+                }
                 .border(if (alarm.enabled) 1.dp else 0.75.dp, borderColor, RoundedCornerShape(22.dp))
                 .pointerInput(alarm.id) {
                     awaitEachGesture {
@@ -403,35 +440,44 @@ private fun SwipeableAlarmCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = timeText,
                         style = TextStyle(
                             color = colors.ink.copy(alpha = timeAlpha),
-                            fontSize = 36.sp,
-                            lineHeight = 40.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.5).sp,
-                            fontFeatureSettings = "tnum"
+                            fontSize = 46.sp,
+                            lineHeight = 50.sp,
+                            fontWeight = FontWeight.Light,
+                            letterSpacing = (-1.2).sp,
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
                         )
                     )
                     Text(
                         text = period,
                         color = if (alarm.enabled) colors.accentTextOnTint else colors.secondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(bottom = 5.dp)
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = alarm.label,
-                    color = colors.ink,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    if (alarm.enabled) {
+                        BreathingEmeraldDot(color = colors.accent)
+                    }
+                    Text(
+                        text = alarm.label,
+                        color = colors.ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -508,6 +554,7 @@ fun SoundsTab(
     selectedUri: String,
     playingUri: String?,
     topInsets: TopBarInsets,
+    onScrollCollapsedChange: (Boolean) -> Unit = {},
     onSelectAndTogglePlay: (ToneOption) -> Unit
 ) {
     val colors = LocalAppleColors.current
@@ -522,8 +569,16 @@ fun SoundsTab(
         else tones.filter { it.category == selectedCategory }
     }
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+            .distinctUntilChanged()
+            .collect { onScrollCollapsedChange(it) }
+    }
+
     AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.background)) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = GlassHeaderMetrics.HorizontalMargin,
@@ -533,6 +588,20 @@ fun SoundsTab(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(key = "sounds_large_title") {
+                Text(
+                    text = "সাউন্ড",
+                    style = TextStyle(
+                        color = colors.ink,
+                        fontSize = 34.sp,
+                        lineHeight = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.6).sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
             // Hero "বর্তমান অ্যালার্ম টোন" Glass Card with Live Animated Equalizer!
             if (activeTone != null) {
                 item(key = "hero_tone") {
@@ -849,14 +918,23 @@ fun SettingsTab(
     settings: AlarmSettings,
     glassConfig: AppleGlassConfig,
     topInsets: TopBarInsets,
+    onScrollCollapsedChange: (Boolean) -> Unit = {},
     onSettingsChange: (AlarmSettings) -> Unit,
     onGlassConfigChange: (AppleGlassConfig) -> Unit
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
 
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 48 }
+            .distinctUntilChanged()
+            .collect { onScrollCollapsedChange(it) }
+    }
+
     AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.settingsBackdrop)) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = GlassHeaderMetrics.HorizontalMargin,
@@ -866,6 +944,20 @@ fun SettingsTab(
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item(key = "settings_large_title") {
+                Text(
+                    text = "সেটিংস",
+                    style = TextStyle(
+                        color = colors.ink,
+                        fontSize = 34.sp,
+                        lineHeight = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.6).sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    modifier = Modifier.padding(bottom = 2.dp)
+                )
+            }
             // 1. Ring duration
             item(key = "ring_duration") {
                 SettingsGroupCard(title = "কত মিনিট ধরে বাজবে") {
@@ -1063,6 +1155,48 @@ private fun TonalSelectChip(label: String, selected: Boolean, onClick: () -> Uni
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             )
+        )
+    }
+}
+
+@Composable
+private fun BreathingEmeraldDot(color: Color) {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "breathDot")
+    val haloScale by inf.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 2.1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = tween(1400),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "haloScale"
+    )
+    val haloAlpha by inf.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.0f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = tween(1400),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "haloAlpha"
+    )
+    Box(modifier = Modifier.size(12.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    scaleX = haloScale
+                    scaleY = haloScale
+                    alpha = haloAlpha
+                }
+                .clip(CircleShape)
+                .background(color)
+        )
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color)
         )
     }
 }

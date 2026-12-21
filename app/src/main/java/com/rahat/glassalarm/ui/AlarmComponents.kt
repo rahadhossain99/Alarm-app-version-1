@@ -25,6 +25,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -218,7 +225,7 @@ fun GlassEmeraldSlider(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(54.dp)
             .pointerInput(valueRange) {
                 val thumbPxHalf = 11.dp.toPx()
                 fun updateAt(x: Float) {
@@ -325,7 +332,7 @@ fun FloatingGlassBottomBar(
 
     val tabs = AlarmTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val barHeight = 64.dp
+    val barHeight = 66.dp
     val sidePad = 6.dp
     val sidePadPx = with(density) { sidePad.toPx() }
 
@@ -466,7 +473,7 @@ fun FloatingGlassBottomBar(
                         scaleY = puckScaleY.value
                     }
                     .width(puckWidthDp)
-                    .height(48.dp)
+                    .height(54.dp)
                     .shadow(
                         elevation = (2f + 10f * activeLift).dp,
                         shape = CircleShape,
@@ -523,22 +530,34 @@ fun FloatingGlassBottomBar(
                         AlarmTab.SOUNDS -> GlassIcons.MusicTone
                         AlarmTab.SETTINGS -> GlassIcons.SettingsGear
                     }
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        contentAlignment = Alignment.Center
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     ) {
                         Icon(
                             imageVector = vector,
                             contentDescription = tab.labelBn,
                             tint = tint,
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(22.dp)
                                 .graphicsLayer {
                                     scaleX = iconScale
                                     scaleY = iconScale
                                 }
+                        )
+                        Text(
+                            text = tab.labelBn,
+                            maxLines = 1,
+                            style = TextStyle(
+                                color = tint,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (activeFactor > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            )
                         )
                     }
                 }

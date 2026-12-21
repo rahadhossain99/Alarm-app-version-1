@@ -1,22 +1,31 @@
 package com.rahat.glassalarm.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,29 +34,50 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.rahat.glassalarm.data.AlarmFormatters
 import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmSettings
+import com.rahat.glassalarm.motion.AppleMotion
 import com.rahat.glassalarm.motion.LocalAppleHaptics
 import com.rahat.glassalarm.motion.applePressScale
 import com.rahat.glassalarm.optics.LocalAppleColors
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val DAY_CHIPS = listOf(
     Calendar.SATURDAY to "শনি",
@@ -61,7 +91,11 @@ private val DAY_CHIPS = listOf(
 
 private val SNOOZE_PRESETS = listOf(5, 10, 15, 20, 30, 45, 60, 90, 120)
 private val DURATION_PRESETS = listOf(1, 2, 3, 5, 10, 15)
+private val HOURS_12 = (1..12).map { String.format(Locale.US, "%02d", it) }
+private val MINUTES_60 = (0..59).map { String.format(Locale.US, "%02d", it) }
+private val PERIODS = listOf("AM", "PM")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddEditAlarmSheet(
     editingAlarm: AlarmItem?,
@@ -72,6 +106,8 @@ fun AddEditAlarmSheet(
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     val initHour24 = editingAlarm?.hour24 ?: 5
     val initMinute = editingAlarm?.minute ?: 30
@@ -90,10 +126,33 @@ fun AddEditAlarmSheet(
         mutableIntStateOf(editingAlarm?.customRingDurationMinutes ?: globalSettings.ringDurationMinutes)
     }
 
+    val sheetOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 140.dp.toPx() }
+
+    fun saveAndClose() {
+        haptics.confirm()
+        val h24 = when {
+            !isPm && hour12 == 12 -> 0
+            isPm && hour12 != 12 -> hour12 + 12
+            else -> hour12
+        }
+        val item = AlarmItem(
+            id = editingAlarm?.id ?: ((System.currentTimeMillis() % 40_000L).toInt() + 200),
+            hour24 = h24,
+            minute = minute,
+            label = label.trim().ifEmpty { "অ্যালার্ম" },
+            enabled = true,
+            repeatDays = repeatDays,
+            customSnoozeMinutes = snoozeMin,
+            customRingDurationMinutes = durationMin,
+            vibrate = editingAlarm?.vibrate ?: true
+        )
+        onSave(item)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.28f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -104,299 +163,509 @@ fun AddEditAlarmSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-                .navigationBarsPadding()
-                .shadow(24.dp, RoundedCornerShape(32.dp))
-                .clip(RoundedCornerShape(32.dp))
+                .statusBarsPadding()
+                .padding(top = 42.dp)
+                .offset { IntOffset(0, sheetOffsetY.value.roundToInt()) }
+                .shadow(
+                    elevation = 28.dp,
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    ambientColor = Color(0x30000000),
+                    spotColor = Color(0x24000000)
+                )
+                .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
                 .background(colors.surface)
+                .border(
+                    width = 0.8.dp,
+                    color = if (colors.isLight) Color.White.copy(alpha = 0.85f) else colors.border,
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 18.dp)
+                .navigationBarsPadding()
         ) {
-            Box(
+            // Drag-to-dismiss iOS PageSheet Grabber Header
+            Column(
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(colors.divider)
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (editingAlarm == null) "নতুন অ্যালার্ম" else "অ্যালার্ম এডিট",
-                    color = colors.ink,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (editingAlarm != null && onDelete != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(colors.danger.copy(alpha = 0.10f))
-                            .applePressScale(onClick = {
-                                haptics.impactMedium()
-                                onDelete(editingAlarm)
-                            }),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(GlassIcons.Trash, contentDescription = "মুছুন", tint = colors.danger, modifier = Modifier.size(19.dp))
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        val velocityTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = { velocityTracker.resetTracking() },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                val next = sheetOffsetY.value + dragAmount
+                                val resisted = if (next < 0f) next * 0.2f else next
+                                scope.launch { sheetOffsetY.snapTo(resisted) }
+                            },
+                            onDragEnd = {
+                                val vy = velocityTracker.calculateVelocity().y
+                                if (sheetOffsetY.value > dismissThresholdPx || vy > 950f) {
+                                    haptics.tick()
+                                    onDismiss()
+                                } else {
+                                    scope.launch {
+                                        sheetOffsetY.animateTo(0f, AppleMotion.puckSnap())
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    sheetOffsetY.animateTo(0f, AppleMotion.puckSnap())
+                                }
+                            }
+                        )
                     }
+                    .padding(top = 10.dp, bottom = 10.dp, start = 20.dp, end = 20.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(40.dp)
+                        .height(4.5.dp)
+                        .clip(CircleShape)
+                        .background(colors.divider)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Authentic iOS Navigation Header: Cancel | Title | Save
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "বাতিল",
+                        color = colors.secondary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .applePressScale(onClick = {
+                                haptics.tick()
+                                onDismiss()
+                            })
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                    Text(
+                        text = if (editingAlarm == null) "নতুন অ্যালার্ম" else "অ্যালার্ম এডিট",
+                        color = colors.ink,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "সেভ",
+                        color = colors.accent,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .applePressScale(onClick = { saveAndClose() })
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Crisp Time Stepper Box (Hour : Minute + AM/PM)
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(colors.mintSurface)
-                    .padding(vertical = 16.dp, horizontal = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
             ) {
-                TimeStepperColumn(
-                    valueText = String.format(Locale.US, "%02d", hour12),
-                    label = "ঘণ্টা",
-                    onPlus = { haptics.tick(); hour12 = if (hour12 == 12) 1 else hour12 + 1 },
-                    onMinus = { haptics.tick(); hour12 = if (hour12 == 1) 12 else hour12 - 1 }
+                // 120fps 3D Cylindrical iOS Rotary Wheel Time Picker!
+                IosWheelTimePicker(
+                    initialHour12 = hour12,
+                    initialMinute = minute,
+                    initialIsPm = isPm,
+                    onTimeChange = { h, m, pm ->
+                        hour12 = h
+                        minute = m
+                        isPm = pm
+                    }
                 )
-                Text(":", color = colors.ink, fontSize = 36.sp, fontWeight = FontWeight.Light)
-                TimeStepperColumn(
-                    valueText = String.format(Locale.US, "%02d", minute),
-                    label = "মিনিট",
-                    onPlus = { haptics.tick(); minute = (minute + 1) % 60 },
-                    onMinus = { haptics.tick(); minute = if (minute == 0) 59 else minute - 1 }
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(false to "AM", true to "PM").forEach { (pm, text) ->
-                        val active = isPm == pm
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Label Input
+                Text("অ্যালার্মের নাম", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.chipNeutral)
+                        .border(0.75.dp, colors.divider, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    BasicTextField(
+                        value = label,
+                        onValueChange = { label = it },
+                        textStyle = TextStyle(color = colors.ink, fontSize = 15.sp),
+                        cursorBrush = SolidColor(colors.accent),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Repeat Days (FlowRow — zero clipping)
+                Text("কোন কোন দিন বাজবে", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DAY_CHIPS.forEach { (dayConst, shortBn) ->
+                        val selected = dayConst in repeatDays
                         Box(
                             modifier = Modifier
+                                .size(41.dp)
                                 .clip(CircleShape)
-                                .background(if (active) colors.accent else colors.surface)
-                                .clickable { haptics.tick(); isPm = pm }
-                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                                .background(if (selected) colors.accent else colors.puck)
+                                .applePressScale(glassBulge = true, onClick = {
+                                    haptics.tick()
+                                    repeatDays = if (selected) repeatDays - dayConst else repeatDays + dayConst
+                                }),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = text,
-                                color = if (active) Color.White else colors.ink,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                                text = shortBn,
+                                color = if (selected) Color.White else colors.ink,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-            // Label Input
-            Text("অ্যালার্মের নাম", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.chipNeutral)
-                    .border(0.75.dp, colors.divider, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                BasicTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    textStyle = TextStyle(color = colors.ink, fontSize = 15.sp),
-                    cursorBrush = SolidColor(colors.accent),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                // Dynamic Notification Snooze / Re-ring Interval (5m .. 2 hours, FlowRow!)
+                Text(
+                    text = "নোটিফিকেশন স্নুজ বাটন (কতক্ষণ পর আবার বাজবে)",
+                    color = colors.secondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
                 )
-            }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SNOOZE_PRESETS.forEach { mins ->
+                        val active = snoozeMin == mins
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) colors.accent else colors.puck)
+                                .applePressScale(glassBulge = true, onClick = {
+                                    haptics.tick()
+                                    snoozeMin = mins
+                                })
+                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = AlarmFormatters.formatMinutesBn(mins),
+                                style = TextStyle(
+                                    color = if (active) Color.White else colors.ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                )
+                            )
+                        }
+                    }
+                }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-            // Repeat Days
-            Text("কোন কোন দিন বাজবে", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                DAY_CHIPS.forEach { (dayConst, shortBn) ->
-                    val selected = dayConst in repeatDays
+                // Ring Duration (minutes, FlowRow!)
+                Text("কত মিনিট ধরে বাজবে", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DURATION_PRESETS.forEach { mins ->
+                        val active = durationMin == mins
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) colors.accent else colors.puck)
+                                .applePressScale(glassBulge = true, onClick = {
+                                    haptics.tick()
+                                    durationMin = mins
+                                })
+                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = AlarmFormatters.formatMinutesBn(mins),
+                                style = TextStyle(
+                                    color = if (active) Color.White else colors.ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Primary Save CTA + Optional Delete Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (editingAlarm != null && onDelete != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(colors.danger.copy(alpha = 0.11f))
+                                .border(0.8.dp, colors.danger.copy(alpha = 0.25f), CircleShape)
+                                .applePressScale(onClick = {
+                                    haptics.impactMedium()
+                                    onDelete(editingAlarm)
+                                }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(GlassIcons.Trash, contentDescription = "মুছুন", tint = colors.danger, modifier = Modifier.size(21.dp))
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .weight(1f)
+                            .height(52.dp)
+                            .shadow(10.dp, CircleShape, ambientColor = colors.accent.copy(alpha = 0.30f))
                             .clip(CircleShape)
-                            .background(if (selected) colors.accent else colors.puck)
-                            .clickable {
-                                haptics.tick()
-                                repeatDays = if (selected) repeatDays - dayConst else repeatDays + dayConst
-                            },
+                            .background(colors.accent)
+                            .applePressScale(glassBulge = true, onClick = { saveAndClose() }),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = shortBn,
-                            color = if (selected) Color.White else colors.ink,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Text("অ্যালার্ম সেভ করুন", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Dynamic Notification Snooze / Re-ring Interval (5m .. 2 hours!)
-            Text(
-                text = "নোটিফিকেশন স্নুজ বাটন (কতক্ষণ পর আবার বাজবে)",
-                color = colors.secondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SNOOZE_PRESETS.forEach { mins ->
-                    val active = snoozeMin == mins
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (active) colors.accent else colors.puck)
-                            .clickable { haptics.tick(); snoozeMin = mins }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = AlarmFormatters.formatMinutesBn(mins),
-                            color = if (active) Color.White else colors.ink,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Ring Duration (minutes)
-            Text("কত মিনিট ধরে বাজবে", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DURATION_PRESETS.forEach { mins ->
-                    val active = durationMin == mins
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (active) colors.accent else colors.puck)
-                            .clickable { haptics.tick(); durationMin = mins }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = AlarmFormatters.formatMinutesBn(mins),
-                            color = if (active) Color.White else colors.ink,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            // Save Button
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent)
-                    .applePressScale(glassBulge = true, onClick = {
-                        haptics.confirm()
-                        val h24 = when {
-                            !isPm && hour12 == 12 -> 0
-                            isPm && hour12 != 12 -> hour12 + 12
-                            else -> hour12
-                        }
-                        val item = AlarmItem(
-                            id = editingAlarm?.id ?: ((System.currentTimeMillis() % 40_000L).toInt() + 200),
-                            hour24 = h24,
-                            minute = minute,
-                            label = label.trim().ifEmpty { "অ্যালার্ম" },
-                            enabled = true,
-                            repeatDays = repeatDays,
-                            customSnoozeMinutes = snoozeMin,
-                            customRingDurationMinutes = durationMin,
-                            vibrate = editingAlarm?.vibrate ?: true
-                        )
-                        onSave(item)
-                    }),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("সেভ করুন", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
 }
 
+/**
+ * 120fps 3D Cylindrical iOS Rotary Wheel Time Picker (Hour 01..12 | Minute 00..59 | AM/PM).
+ * Adapts natively to GlassAlarm's Light-first pure-white / mint surface and Deep Emerald dark mode.
+ */
 @Composable
-private fun TimeStepperColumn(
-    valueText: String,
-    label: String,
-    onPlus: () -> Unit,
-    onMinus: () -> Unit
+fun IosWheelTimePicker(
+    initialHour12: Int,
+    initialMinute: Int,
+    initialIsPm: Boolean,
+    onTimeChange: (hour12: Int, minute: Int, isPm: Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalAppleColors.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    var curHour by remember(initialHour12) { mutableIntStateOf(initialHour12.coerceIn(1, 12)) }
+    var curMinute by remember(initialMinute) { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
+    var curIsPm by remember(initialIsPm) { mutableStateOf(initialIsPm) }
+
+    val rowHeight = 44.dp
+    val pickerHeight = rowHeight * 5
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(pickerHeight)
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (colors.isLight) Color(0xFFF6FAF7) else colors.chipNeutral)
+            .border(0.75.dp, colors.border, RoundedCornerShape(24.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        // iOS Frosted Selection Lens Bar across the center row
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(colors.surface)
-                .clickable(onClick = onPlus),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("+", color = colors.ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = valueText,
-            color = colors.ink,
-            fontSize = 38.sp,
-            fontWeight = FontWeight.Light,
-            style = TextStyle(fontFeatureSettings = "tnum")
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .height(rowHeight)
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (colors.isLight) colors.mintSurface else colors.accent.copy(alpha = 0.16f))
+                .border(0.9.dp, colors.borderActive, RoundedCornerShape(13.dp))
         )
-        Text(text = label, color = colors.secondary, fontSize = 11.sp)
-        Spacer(modifier = Modifier.height(6.dp))
-        Box(
+
+        Row(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(colors.surface)
-                .clickable(onClick = onMinus),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Text("−", color = colors.ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            IosWheelColumn(
+                items = HOURS_12,
+                initialIndex = (curHour - 1).coerceIn(0, 11),
+                infinite = true,
+                rowHeight = rowHeight,
+                modifier = Modifier.weight(1f),
+                onIndexSelected = { idx ->
+                    val h = idx + 1
+                    if (h != curHour) {
+                        curHour = h
+                        onTimeChange(curHour, curMinute, curIsPm)
+                    }
+                }
+            )
+
+            Text(
+                text = ":",
+                color = colors.ink,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+
+            IosWheelColumn(
+                items = MINUTES_60,
+                initialIndex = curMinute.coerceIn(0, 59),
+                infinite = true,
+                rowHeight = rowHeight,
+                modifier = Modifier.weight(1f),
+                onIndexSelected = { idx ->
+                    if (idx != curMinute) {
+                        curMinute = idx
+                        onTimeChange(curHour, curMinute, curIsPm)
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            IosWheelColumn(
+                items = PERIODS,
+                initialIndex = if (curIsPm) 1 else 0,
+                infinite = false,
+                rowHeight = rowHeight,
+                modifier = Modifier.weight(0.85f),
+                onIndexSelected = { idx ->
+                    val pm = idx == 1
+                    if (pm != curIsPm) {
+                        curIsPm = pm
+                        onTimeChange(curHour, curMinute, curIsPm)
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun IosWheelColumn(
+    items: List<String>,
+    initialIndex: Int,
+    infinite: Boolean,
+    rowHeight: Dp,
+    modifier: Modifier = Modifier,
+    onIndexSelected: (Int) -> Unit
+) {
+    val colors = LocalAppleColors.current
+    val haptics = LocalAppleHaptics.current
+    val density = LocalDensity.current
+    val count = items.size
+    val totalCount = if (infinite) count * 400 else count
+    val startListIndex = if (infinite) {
+        val mid = (totalCount / 2) - ((totalCount / 2) % count)
+        mid + initialIndex
+    } else {
+        initialIndex.coerceIn(0, count - 1)
+    }
+
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = startListIndex)
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+    val halfPadding = rowHeight * 2
+
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val center = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            val closest = info.visibleItemsInfo.minByOrNull { item ->
+                abs((item.offset + item.size / 2) - center)
+            }
+            closest?.index?.let { it % count }
+        }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { selected ->
+                if (selected != null) {
+                    haptics.tick()
+                    onIndexSelected(selected)
+                }
+            }
+    }
+
+    val rowHeightPx = with(density) { rowHeight.toPx() }.coerceAtLeast(1f)
+    val fadeBrush = remember {
+        Brush.verticalGradient(
+            0.00f to Color.Transparent,
+            0.22f to Color.Black,
+            0.78f to Color.Black,
+            1.00f to Color.Transparent
+        )
+    }
+
+    LazyColumn(
+        state = listState,
+        flingBehavior = flingBehavior,
+        contentPadding = PaddingValues(vertical = halfPadding),
+        modifier = modifier
+            .height(rowHeight * 5)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+            },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        items(count = totalCount) { rawIdx ->
+            val label = items[rawIdx % count]
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(rowHeight)
+                    .graphicsLayer {
+                        val info = listState.layoutInfo
+                        val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == rawIdx }
+                        if (itemInfo != null) {
+                            val center = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                            val itemCenter = itemInfo.offset + itemInfo.size / 2f
+                            val norm = ((itemCenter - center) / (rowHeightPx * 2.2f)).coerceIn(-1f, 1f)
+                            val absNorm = abs(norm)
+                            cameraDistance = 12f * density.density
+                            rotationX = -norm * 45f
+                            scaleX = lerp(1f, 0.88f, absNorm)
+                            scaleY = lerp(1f, 0.78f, absNorm * absNorm)
+                            alpha = lerp(1f, 0.28f, absNorm)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = TextStyle(
+                        color = colors.ink,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    )
+                )
+            }
         }
     }
 }
