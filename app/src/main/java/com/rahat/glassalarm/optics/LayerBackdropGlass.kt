@@ -82,6 +82,7 @@ private class GlassCacheHolder {
     var lastRefractKey: Int = -1
     var lastDark: Boolean = false
     var lastTier: GlassRenderTier? = null
+    var lastConfigKey: Int = 0
     var cachedEffect: ComposeRenderEffect? = null
 }
 
@@ -113,10 +114,16 @@ fun Modifier.appleLiquidGlass(
     }
 
     val blurPx = with(density) { (blurRadiusOverride ?: config.blurRadiusDp.dp).toPx() }
-    val quantizedBlur = ((blurPx * 2f).roundToInt() / 2f).coerceAtLeast(1f)
-    val cornerPx = with(density) { cornerRadius.toPx() }
-    val elevationPx = with(density) { shadowElevation.toPx() }
-    val refractionPx = (config.refractionPercent / 100f) * 20f
+    val quantizedBlur = if (blurPx.isFinite()) {
+        ((blurPx * 2f).roundToInt() / 2f).coerceIn(1f, 64f)
+    } else 1f
+    val cornerPx = with(density) { cornerRadius.toPx() }.coerceAtLeast(0f)
+    val elevationPx = with(density) { shadowElevation.toPx() }.coerceIn(0f, 72f)
+    val refractionPx = if (config.refractionPercent.isFinite()) {
+        ((config.refractionPercent / 100f) * 20f).coerceIn(0f, 16f)
+    } else 0f
+    val safeSheen = if (sheenMultiplier.isFinite()) sheenMultiplier.coerceIn(0f, 1f) else 1f
+    val safeRim = if (rimMultiplier.isFinite()) rimMultiplier.coerceIn(0f, 1f) else 1f
     val isDark = !colors.isLight
 
     this
@@ -140,16 +147,16 @@ fun Modifier.appleLiquidGlass(
             }
             val sheenBrush = if (colors.isLight) {
                 Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.52f * sheenMultiplier),
-                    0.38f to Color.White.copy(alpha = 0.18f * sheenMultiplier),
-                    0.72f to Color.White.copy(alpha = 0.12f * sheenMultiplier),
-                    1.00f to Color.White.copy(alpha = 0.34f * sheenMultiplier)
+                    0.00f to Color.White.copy(alpha = 0.38f * safeSheen),
+                    0.38f to Color.White.copy(alpha = 0.18f * safeSheen),
+                    0.72f to Color.White.copy(alpha = 0.12f * safeSheen),
+                    1.00f to Color.White.copy(alpha = 0.26f * safeSheen)
                 )
             } else {
                 Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.24f * sheenMultiplier),
-                    0.45f to Color.White.copy(alpha = 0.08f * sheenMultiplier),
-                    1.00f to Color.Black.copy(alpha = 0.22f * sheenMultiplier)
+                    0.00f to Color.White.copy(alpha = 0.18f * safeSheen),
+                    0.45f to Color.White.copy(alpha = 0.08f * safeSheen),
+                    1.00f to Color.Black.copy(alpha = 0.22f * safeSheen)
                 )
             }
             val innerInset = 1.dp.toPx()
@@ -157,7 +164,7 @@ fun Modifier.appleLiquidGlass(
             val innerCorner = CornerRadius((r - innerInset).coerceAtLeast(0f))
             val innerStroke = Stroke(width = 0.8.dp.toPx())
             val innerBrush = Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (colors.isLight) 0.80f else 0.36f),
+                0.0f to Color.White.copy(alpha = if (colors.isLight) 0.62f else 0.30f),
                 0.5f to Color.Transparent,
                 1.0f to Color.White.copy(alpha = if (colors.isLight) 0.35f else 0.14f)
             )
@@ -165,15 +172,15 @@ fun Modifier.appleLiquidGlass(
             val rimStroke = Stroke(width = rimStrokeWidth)
             val rimSize = Size((w - rimStrokeWidth).coerceAtLeast(0f), (h - rimStrokeWidth).coerceAtLeast(0f))
             val rimBrush = Brush.linearGradient(
-                0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.96f else 0.78f) * rimMultiplier),
-                0.28f to Color.White.copy(alpha = (if (colors.isLight) 0.34f else 0.24f) * rimMultiplier),
-                0.55f to Color.Black.copy(alpha = 0.10f * rimMultiplier),
-                0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.42f else 0.28f) * rimMultiplier),
-                1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.86f else 0.68f) * rimMultiplier),
+                0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.82f else 0.64f) * safeRim),
+                0.28f to Color.White.copy(alpha = (if (colors.isLight) 0.34f else 0.24f) * safeRim),
+                0.55f to Color.Black.copy(alpha = 0.10f * safeRim),
+                0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.42f else 0.28f) * safeRim),
+                1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.72f else 0.56f) * safeRim),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             )
-            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.78f) else Color(0xFF1C1C1E).copy(alpha = 0.80f)
+            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.84f) else Color(0xFF1C1C1E).copy(alpha = 0.86f)
 
             onDrawBehind {
                 if (w <= 1f || h <= 1f) return@onDrawBehind
@@ -190,9 +197,11 @@ fun Modifier.appleLiquidGlass(
                     if (canUseHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         val blurKey = (quantizedBlur * 10f).roundToInt()
                         val refractKey = (refractionPx * 10f).roundToInt()
+                        val configKey = 31 * config.hashCode() + cornerPx.roundToInt()
                         if (holder.cachedEffect == null || holder.lastW != intW || holder.lastH != intH ||
                             holder.lastBlurKey != blurKey || holder.lastRefractKey != refractKey ||
-                            holder.lastDark != isDark || holder.lastTier != tier
+                            holder.lastDark != isDark || holder.lastTier != tier ||
+                            holder.lastConfigKey != configKey
                         ) {
                             holder.cachedEffect = buildBackdropRenderEffect(
                                 blurPx = quantizedBlur,
@@ -213,6 +222,7 @@ fun Modifier.appleLiquidGlass(
                             holder.lastRefractKey = refractKey
                             holder.lastDark = isDark
                             holder.lastTier = tier
+                            holder.lastConfigKey = configKey
                         }
                         samplerLayer.renderEffect = holder.cachedEffect
                         val relX = backdrop.originInWindow.x - holder.selfPos.x

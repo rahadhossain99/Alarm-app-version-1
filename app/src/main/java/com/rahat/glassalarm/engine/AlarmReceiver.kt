@@ -42,7 +42,13 @@ class AlarmReceiver : BroadcastReceiver() {
                     )
                 )
                 putExtra(AlarmScheduler.EXTRA_ALARM_TIME, intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_TIME) ?: "")
-                putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, 30))
+                putExtra(
+                    AlarmScheduler.EXTRA_SNOOZE_MINUTES,
+                    intent.getIntExtra(
+                        AlarmScheduler.EXTRA_SNOOZE_MINUTES,
+                        AlarmRingingService.FIXED_SNOOZE_MINUTES
+                    )
+                )
                 putExtra(AlarmScheduler.EXTRA_RING_DURATION, intent.getIntExtra(AlarmScheduler.EXTRA_RING_DURATION, 5))
                 putExtra(AlarmScheduler.EXTRA_VIBRATE, intent.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true))
                 putExtra(AlarmScheduler.EXTRA_IS_SNOOZE, isSnooze)

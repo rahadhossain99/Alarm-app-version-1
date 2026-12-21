@@ -67,8 +67,10 @@ object AlarmScheduler {
             putExtra(EXTRA_ALARM_ID, alarm.id)
             putExtra(EXTRA_ALARM_LABEL, alarm.label)
             putExtra(EXTRA_ALARM_TIME, "$timeText $period")
-            // Single primary snooze: per-alarm override if explicitly set, otherwise global primarySnoozeMinutes
-            putExtra(EXTRA_SNOOZE_MINUTES, alarm.customSnoozeMinutes ?: settings.primarySnoozeMinutes)
+            // Fixed primary snooze (5 min); per-alarm/global snooze values
+            // from older versions no longer change ringing behaviour. The
+            // ringing screen additionally offers 10/20/30-minute choices.
+            putExtra(EXTRA_SNOOZE_MINUTES, AlarmRingingService.FIXED_SNOOZE_MINUTES)
             putExtra(EXTRA_RING_DURATION, alarm.customRingDurationMinutes ?: settings.ringDurationMinutes)
             putExtra(EXTRA_VIBRATE, alarm.vibrate)
             putExtra(EXTRA_IS_SNOOZE, false)
@@ -276,7 +278,7 @@ object AlarmScheduler {
                             triggerAtMillis = o.getLong("triggerAtMillis"),
                             snoozeCount = o.optInt("snoozeCount", 0),
                             label = o.optString("label", "অ্যালার্ম"),
-                            snoozeMinutes = o.optInt("snoozeMinutes", 30),
+                            snoozeMinutes = o.optInt("snoozeMinutes", AlarmRingingService.FIXED_SNOOZE_MINUTES),
                             ringDurationMinutes = o.optInt("ringDurationMinutes", 5),
                             vibrate = o.optBoolean("vibrate", true)
                         )

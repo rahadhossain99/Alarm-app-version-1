@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -81,6 +82,31 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 class AlarmRingActivity : ComponentActivity() {
+
+    /**
+     * Set in [onCreate]: snoozes for the fixed 5 minutes, or null when the
+     * snooze limit is already reached (volume keys then do nothing but are
+     * still consumed, so they cannot turn the alarm volume down).
+     */
+    private var onVolumeKeySnooze: (() -> Unit)? = null
+
+    /**
+     * Volume up/down while ringing = fixed 5-minute snooze, same as the
+     * power button. The event is always consumed so the alarm volume never
+     * changes; key repeats from holding the button are ignored.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                onVolumeKeySnooze?.invoke()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // A queued second alarm reuses this activity; recreate so the
@@ -116,7 +142,9 @@ class AlarmRingActivity : ComponentActivity() {
         val alarmId = intent.getIntExtra(AlarmScheduler.EXTRA_ALARM_ID, 101)
         val label = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "অ্যালার্ম"
         val timeText = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_TIME) ?: "05:30 AM"
-        val primarySnooze = intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, settings.primarySnoozeMinutes)
+        // Fixed primary snooze: always 5 minutes, whatever any extra or
+        // saved setting says. 10/20/30 are secondary on-screen choices only.
+        val primarySnooze = AlarmRingingService.FIXED_SNOOZE_MINUTES
         val ringDuration = intent.getIntExtra(AlarmScheduler.EXTRA_RING_DURATION, settings.ringDurationMinutes)
         val vibrate = intent.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true)
         // Safe defaults if the extras are absent (older intents / test rings).
@@ -124,13 +152,18 @@ class AlarmRingActivity : ComponentActivity() {
         val maxSnoozeCount = intent.getIntExtra("maxSnoozeCount", settings.maxSnoozeCount)
         val snoozesLeft = maxSnoozeCount - snoozeCount
 
-        fun triggerServiceAction(serviceAction: String) {
+        // One action per ringing screen: a fast double tap (or volume key
+        // plus tap) must not snooze/dismiss a second, queued alarm.
+        var actionSent = false
+        fun triggerServiceAction(serviceAction: String, snoozeMinutes: Int = primarySnooze) {
+            if (actionSent) return
+            actionSent = true
             startService(
                 Intent(this, AlarmRingingService::class.java).apply {
                     action = serviceAction
                     putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
                     putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, label)
-                    putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, primarySnooze)
+                    putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, snoozeMinutes)
                     putExtra(AlarmScheduler.EXTRA_RING_DURATION, ringDuration)
                     putExtra(AlarmScheduler.EXTRA_VIBRATE, vibrate)
                     putExtra("snoozeCount", snoozeCount)
@@ -138,6 +171,14 @@ class AlarmRingActivity : ComponentActivity() {
                 }
             )
             finish()
+        }
+
+        // Volume keys snooze 5 minutes; at the snooze limit they are only
+        // consumed (see dispatchKeyEvent) and the alarm keeps ringing.
+        onVolumeKeySnooze = if (snoozesLeft > 0) {
+            { triggerServiceAction(AlarmRingingService.ACTION_SNOOZE, primarySnooze) }
+        } else {
+            null
         }
 
         setContent {
@@ -268,6 +309,48 @@ class AlarmRingActivity : ComponentActivity() {
                                         fontSize = 17.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
+                                }
+                                // Secondary, quieter snooze choices: 10 / 20 / 30 minutes
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    listOf(10, 20, 30).forEach { minutes ->
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 44.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                                .border(
+                                                    0.5.dp,
+                                                    Color.White.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .applePressScale(glassBulge = true, onClick = {
+                                                    haptics.impactMedium()
+                                                    triggerServiceAction(
+                                                        AlarmRingingService.ACTION_SNOOZE,
+                                                        minutes
+                                                    )
+                                                })
+                                                .semantics(mergeDescendants = true) {
+                                                    role = Role.Button
+                                                    contentDescription =
+                                                        "${AlarmFormatters.formatMinutesBn(minutes)} স্নুজ করুন"
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = AlarmFormatters.formatMinutesBn(minutes),
+                                                color = Color.White.copy(alpha = 0.85f),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
                                 }
                                 Text(
                                     text = "আর ${AlarmFormatters.toBengaliNumber(snoozesLeft)} বার স্নুজ করা যাবে",

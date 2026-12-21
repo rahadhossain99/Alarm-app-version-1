@@ -53,7 +53,15 @@ object AlarmToneCatalog {
         BuiltInToneSpec("crystal_drops", "ক্রিস্টাল ড্রপ", "স্বচ্ছ ও প্রশান্ত জলবিন্দুর সুর", "১০ সে. • লুপ", ToneCategory.CALM, 0xFF2DD4BF, 0x262DD4BF),
         BuiltInToneSpec("gentle_breeze", "মৃদু বাতাস", "হালকা বাতাসের মতো কোমল প্যাড", "১২ সে. • লুপ", ToneCategory.CALM, 0xFF34D399, 0x2634D399),
         BuiltInToneSpec("morning_acoustic", "সকালের সুর", "আকুস্টিক গিটারের প্রাণবন্ত সুর", "৯.৬ সে. • লুপ", ToneCategory.MELODY, 0xFFFB923C, 0x26FB923C),
-        BuiltInToneSpec("warm_classic", "ক্লাসিক সোনালি", "আধুনিক ও আরামদায়ক ক্লাসিক অ্যালার্ম", "৪ সে. • লুপ", ToneCategory.CLASSIC, 0xFFA78BFA, 0x26A78BFA)
+        BuiltInToneSpec("warm_classic", "ক্লাসিক সোনালি", "আধুনিক ও আরামদায়ক ক্লাসিক অ্যালার্ম", "৪ সে. • লুপ", ToneCategory.CLASSIC, 0xFFA78BFA, 0x26A78BFA),
+        // v2.5.0 additions. One restrained accent for all of them: iOS Clock
+        // orange #FF9500 (badge at the same 15% alpha as the older tones),
+        // no per-tone pastel colours.
+        BuiltInToneSpec("dawn_light", "ভোরের আলো", "নরম উঠতি আর্পেজিওতে ধীরে জাগা সকাল", "১২ সে. • লুপ", ToneCategory.MELODY, 0xFFFF9500, 0x26FF9500),
+        BuiltInToneSpec("dew_drops", "শিশির", "পাতায় ঝরে পড়া হালকা ঘণ্টা-বিন্দুর সুর", "১০ সে. • লুপ", ToneCategory.CALM, 0xFFFF9500, 0x26FF9500),
+        BuiltInToneSpec("river_flow", "নদীর স্রোত", "শান্ত প্যাড আর ঢেউয়ের মতো বয়ে চলা সুর", "১২ সে. • লুপ", ToneCategory.CALM, 0xFFFF9500, 0x26FF9500),
+        BuiltInToneSpec("dawn_bell", "প্রভাতী ঘণ্টা", "গভীর ও গম্ভীর ঘণ্টার দীর্ঘ অনুরণন", "১২ সে. • লুপ", ToneCategory.CLASSIC, 0xFFFF9500, 0x26FF9500),
+        BuiltInToneSpec("bird_song", "পাখির ডাক", "ভোরের পাখির হালকা ও মিষ্টি ডাক", "১০ সে. • লুপ", ToneCategory.MELODY, 0xFFFF9500, 0x26FF9500)
     )
 
     val defaultTone: BuiltInToneSpec = builtInTones.first()
@@ -109,6 +117,11 @@ object ProceduralToneGenerator {
         "gentle_breeze" -> genGentleBreeze()
         "morning_acoustic" -> genMorningAcoustic()
         "warm_classic" -> genWarmClassic()
+        "dawn_light" -> genDawnLight()
+        "dew_drops" -> genDewDrops()
+        "river_flow" -> genRiverFlow()
+        "dawn_bell" -> genDawnBell()
+        "bird_song" -> genBirdSong()
         else -> genSunriseChimes()
     }
 
@@ -295,6 +308,215 @@ object ProceduralToneGenerator {
             }
         }
         applyCircularDelay(buf, (0.14 * SAMPLE_RATE).toInt(), 0.12)
+        return buf
+    }
+
+    /**
+     * ভোরের আলো — a slow rising arpeggio (Cmaj9 → Am9 → Fmaj9 → Gadd9),
+     * each bar climbing a little higher than the last, over a soft root.
+     * Warm sine harmonics only, so it stays distinct from the piano's stiff
+     * string partials and the chimes' inharmonic bell partials. Note tails
+     * wrap around the loop point, so the seam has no click.
+     */
+    private fun genDawnLight(): DoubleArray {
+        val total = (12.0 * SAMPLE_RATE).toInt()
+        val buf = DoubleArray(total)
+        val beat = 0.75
+        val roots = listOf(0.0 to 130.81, 4.0 to 110.00, 8.0 to 174.61, 12.0 to 196.00)
+        val arpeggio = listOf(
+            0.0 to 329.63, 1.0 to 392.00, 2.0 to 493.88, 3.0 to 587.33,
+            4.0 to 329.63, 5.0 to 440.00, 6.0 to 523.25, 7.0 to 659.25,
+            8.0 to 349.23, 9.0 to 440.00, 10.0 to 523.25, 11.0 to 698.46,
+            12.0 to 392.00, 13.0 to 493.88, 14.0 to 587.33, 15.0 to 783.99
+        )
+        for ((b, f) in roots) {
+            val start = (b * beat * SAMPLE_RATE).toInt()
+            val dur = (3.4 * SAMPLE_RATE).toInt()
+            for (i in 0 until dur) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val att = (t / 0.020).coerceIn(0.0, 1.0)
+                val s = sin(TWO_PI * f * t) * exp(-t / 1.90) +
+                    0.30 * sin(TWO_PI * 2.0 * f * t) * exp(-t / 1.10)
+                buf[(start + i) % total] += 0.20 * att * s
+            }
+        }
+        for ((b, f) in arpeggio) {
+            val start = (b * beat * SAMPLE_RATE).toInt()
+            val dur = (3.0 * SAMPLE_RATE).toInt()
+            for (i in 0 until dur) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val att = (t / 0.012).coerceIn(0.0, 1.0)
+                val s = sin(TWO_PI * f * t) * exp(-t / 1.40) +
+                    0.32 * sin(TWO_PI * 2.0 * f * t) * exp(-t / 0.80) +
+                    0.10 * sin(TWO_PI * 3.0 * f * t) * exp(-t / 0.45)
+                buf[(start + i) % total] += 0.32 * att * s
+            }
+        }
+        applyCircularDelay(buf, (0.375 * SAMPLE_RATE).toInt(), 0.14)
+        return buf
+    }
+
+    /**
+     * শিশির — sparse dew droplets: only seven soft bell drops in ten
+     * seconds, each pitch gliding gently upward as it lands (the phase
+     * integral of a decaying frequency offset), with a quiet octave below
+     * for body so the peak-normalised drops never sound piercing.
+     */
+    private fun genDewDrops(): DoubleArray {
+        val total = (10.0 * SAMPLE_RATE).toInt()
+        val buf = DoubleArray(total)
+        val drops = listOf(
+            0.0 to 1046.50, 1.3 to 1318.51, 2.7 to 987.77, 4.1 to 1396.91,
+            5.6 to 1174.66, 7.0 to 1318.51, 8.4 to 880.00
+        )
+        for ((startSec, f0) in drops) {
+            val start = (startSec * SAMPLE_RATE).toInt()
+            val dur = (2.4 * SAMPLE_RATE).toInt()
+            for (i in 0 until dur) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val att = (t / 0.006).coerceIn(0.0, 1.0)
+                // Frequency starts 5% low and settles up to f0 within ~40 ms.
+                val phase = TWO_PI * f0 * (t + 0.05 * 0.04 * (exp(-t / 0.04) - 1.0))
+                val s = sin(phase) * exp(-t / 0.60) +
+                    0.35 * sin(0.5 * phase) * exp(-t / 0.85) +
+                    0.08 * sin(2.0 * phase) * exp(-t / 0.30) +
+                    0.05 * sin(2.756 * phase) * exp(-t / 0.18)
+                buf[(start + i) % total] += 0.34 * att * s
+            }
+        }
+        applyCircularDelay(buf, (0.31 * SAMPLE_RATE).toInt(), 0.16)
+        return buf
+    }
+
+    /**
+     * নদীর স্রোত — a calm pad (Dmaj9 → Gmaj9) whose voices swell at
+     * different rates, over a low filtered-noise "current". Every LFO runs
+     * a whole number of cycles per loop and the noise is low-passed around
+     * the ring until it is periodic, so the loop seam is seamless. The
+     * raised-cosine chord swells keep the crest factor in the same range
+     * as the other tones, so peak normalisation does not make it louder.
+     */
+    private fun genRiverFlow(): DoubleArray {
+        val total = (12.0 * SAMPLE_RATE).toInt()
+        val buf = DoubleArray(total)
+        val chords = listOf(
+            0.0 to doubleArrayOf(146.83, 220.00, 329.63, 369.99, 277.18),
+            6.0 to doubleArrayOf(196.00, 246.94, 293.66, 440.00, 369.99)
+        )
+        for ((startSec, freqs) in chords) {
+            val start = (startSec * SAMPLE_RATE).toInt()
+            val len = (8.0 * SAMPLE_RATE).toInt()
+            freqs.forEachIndexed { idx, f ->
+                val cycles = 2.0 + idx
+                for (i in 0 until len) {
+                    val u = i.toDouble() / len
+                    val chordEnv = 0.5 * (1.0 - cos(TWO_PI * u))
+                    val pos = (start + i) % total
+                    val globalT = pos.toDouble() / SAMPLE_RATE
+                    val swell = 0.78 + 0.22 * sin(TWO_PI * cycles * globalT / 12.0 + idx * 1.3)
+                    val t = i.toDouble() / SAMPLE_RATE
+                    val s = sin(TWO_PI * f * t) + 0.18 * sin(TWO_PI * 2.0 * f * t)
+                    buf[pos] += 0.085 * chordEnv * swell * s
+                }
+            }
+        }
+        val rng = Random(4242)
+        val raw = DoubleArray(total) { rng.nextDouble() * 2.0 - 1.0 }
+        val noise = DoubleArray(total)
+        var lp = 0.0
+        repeat(3) {
+            for (i in 0 until total) {
+                lp += 0.025 * (raw[i] - lp)
+                noise[i] = lp
+            }
+        }
+        for (i in 0 until total) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val wave = 0.60 + 0.40 * sin(TWO_PI * 2.0 * t / 12.0 - PI / 2.0)
+            buf[i] += 0.10 * noise[i] * wave
+        }
+        return buf
+    }
+
+    /**
+     * প্রভাতী ঘণ্টা — three deep bell strikes (G3 → A3 → B3) with true bell
+     * partials: hum, prime, minor-third tierce, quint and nominal, each
+     * decaying at its own rate. Long tails wrap around the loop point.
+     */
+    private fun genDawnBell(): DoubleArray {
+        val total = (12.0 * SAMPLE_RATE).toInt()
+        val buf = DoubleArray(total)
+        val strikes = listOf(0.0 to 196.00, 4.0 to 220.00, 8.0 to 246.94)
+        // ratio, amplitude, decay tau (seconds)
+        val partials = listOf(
+            doubleArrayOf(0.50, 0.55, 3.20),
+            doubleArrayOf(1.00, 1.00, 2.60),
+            doubleArrayOf(1.19, 0.42, 1.70),
+            doubleArrayOf(1.50, 0.30, 1.30),
+            doubleArrayOf(2.00, 0.48, 1.10),
+            doubleArrayOf(2.74, 0.20, 0.55),
+            doubleArrayOf(3.76, 0.11, 0.32),
+            doubleArrayOf(5.43, 0.05, 0.16)
+        )
+        for ((startSec, f0) in strikes) {
+            val start = (startSec * SAMPLE_RATE).toInt()
+            val dur = (5.0 * SAMPLE_RATE).toInt()
+            for (i in 0 until dur) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val att = (t / 0.003).coerceIn(0.0, 1.0)
+                var s = 0.0
+                for (p in partials) {
+                    s += p[1] * sin(TWO_PI * p[0] * f0 * t) * exp(-t / p[2])
+                }
+                buf[(start + i) % total] += 0.34 * att * s
+            }
+        }
+        applyCircularDelay(buf, (0.42 * SAMPLE_RATE).toInt(), 0.08)
+        return buf
+    }
+
+    /**
+     * পাখির ডাক — short bird chirps in little phrases with rests between
+     * them. Each chirp is a linear frequency sweep integrated into phase
+     * (so there are no phase jumps) under a sin² envelope that starts and
+     * ends at exactly zero, which keeps every chirp and the loop click-free.
+     * The range stays under 3 kHz so it reads as gentle, not shrill.
+     */
+    private fun genBirdSong(): DoubleArray {
+        val total = (10.0 * SAMPLE_RATE).toInt()
+        val buf = DoubleArray(total)
+        // start (s), from Hz, to Hz, duration (s)
+        val chirps = listOf(
+            doubleArrayOf(0.00, 2050.0, 2750.0, 0.18),
+            doubleArrayOf(0.28, 2550.0, 2250.0, 0.14),
+            doubleArrayOf(0.55, 2100.0, 2950.0, 0.22),
+            doubleArrayOf(1.45, 1850.0, 2450.0, 0.16),
+            doubleArrayOf(1.73, 2450.0, 2100.0, 0.12),
+            doubleArrayOf(1.97, 2300.0, 2900.0, 0.20),
+            doubleArrayOf(3.25, 2000.0, 2700.0, 0.18),
+            doubleArrayOf(3.55, 2700.0, 2350.0, 0.14),
+            doubleArrayOf(4.85, 1800.0, 2400.0, 0.16),
+            doubleArrayOf(5.13, 2400.0, 2850.0, 0.18),
+            doubleArrayOf(5.43, 2850.0, 2550.0, 0.14),
+            doubleArrayOf(6.85, 2100.0, 2750.0, 0.18),
+            doubleArrayOf(7.15, 2550.0, 2200.0, 0.12),
+            doubleArrayOf(8.35, 1950.0, 2600.0, 0.20),
+            doubleArrayOf(8.67, 2600.0, 2300.0, 0.16)
+        )
+        for (c in chirps) {
+            val start = (c[0] * SAMPLE_RATE).toInt()
+            val durSec = c[3]
+            val dur = (durSec * SAMPLE_RATE).toInt()
+            for (i in 0 until dur) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val u = i.toDouble() / dur
+                val env = sin(PI * u)
+                val phase = TWO_PI * (c[1] * t + 0.5 * (c[2] - c[1]) * t * t / durSec)
+                val s = sin(phase) + 0.14 * sin(2.0 * phase)
+                buf[(start + i) % total] += 0.42 * env * env * s
+            }
+        }
+        applyCircularDelay(buf, (0.24 * SAMPLE_RATE).toInt(), 0.12)
         return buf
     }
 

@@ -27,12 +27,14 @@ enum class GlassRenderTier {
 @Immutable
 data class AppleGlassConfig(
     val style: GlassStylePreset = GlassStylePreset.LIQUID,
-    val blurRadiusDp: Float = 18f,
-    val scrollBlurRadiusDp: Float = 16f,
-    val refractionPercent: Float = 35f,
-    val saturation: Float = 1.05f,
-    val dispersion: Float = 0.02f,
-    val bevelPx: Float = 26f
+    // Liquid glass is chrome-only (tab bar / header pill / floating controls);
+    // keep it calm: neutral saturation, gentle refraction and dispersion.
+    val blurRadiusDp: Float = 16f,
+    val scrollBlurRadiusDp: Float = 14f,
+    val refractionPercent: Float = 24f,
+    val saturation: Float = 1.0f,
+    val dispersion: Float = 0.01f,
+    val bevelPx: Float = 20f
 )
 
 fun resolveGlassRenderTier(context: Context, preset: GlassStylePreset): GlassRenderTier {
@@ -81,7 +83,7 @@ half4 main(float2 fragCoord) {
     float2 n = calcNormal(p, halfSize, r);
     float2 offset = n * (lens * refractionPx);
 
-    float2 zoomed = halfSize + p * (1.0 - 0.032 * (1.0 - edgeMask));
+    float2 zoomed = halfSize + p * (1.0 - 0.020 * (1.0 - edgeMask));
     float2 baseUv = clamp(zoomed - offset, float2(0.0), resolution);
 
     float2 dispVec = n * (lens * refractionPx * dispersion);
@@ -93,7 +95,7 @@ half4 main(float2 fragCoord) {
     float2 lightDir = normalize(float2(-0.65, -0.76));
     float specTop = pow(max(dot(n, lightDir), 0.0), 3.0) * edgeMask;
     float specBot = pow(max(dot(n, -lightDir), 0.0), 5.0) * edgeMask * 0.55;
-    float rimGlow = (specTop * 0.42 + specBot * 0.28) * (isDark > 0.5 ? 1.15 : 0.90);
+    float rimGlow = (specTop * 0.34 + specBot * 0.22) * (isDark > 0.5 ? 1.15 : 0.90);
 
     float botShade = (isDark < 0.5) ? (pow(max(dot(n, -lightDir), 0.0), 2.5) * edgeMask * 0.055) : 0.0;
     rgb += half3(rimGlow - botShade);
@@ -118,21 +120,27 @@ fun buildBackdropRenderEffect(
     isDark: Boolean,
     enableRefraction: Boolean
 ): AndroidRenderEffect {
-    val satMatrix = ColorMatrix().apply { setSaturation(saturation) }
+    // Clamp every knob so a stray config can never produce heavy saturation,
+    // extreme refraction, or a NaN/Infinity render effect.
+    val safeSaturation = if (saturation.isFinite()) saturation.coerceIn(0.85f, 1.10f) else 1f
+    val safeRefractionPx = if (refractionPx.isFinite()) refractionPx.coerceIn(0f, 16f) else 0f
+    val safeDispersion = if (dispersion.isFinite()) dispersion.coerceIn(0f, 0.05f) else 0f
+    val safeBevelPx = if (bevelPx.isFinite()) bevelPx.coerceIn(0f, 48f) else 0f
+    val satMatrix = ColorMatrix().apply { setSaturation(safeSaturation) }
     val satEffect = AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(satMatrix))
-    val safeBlur = blurPx.coerceAtLeast(1f)
+    val safeBlur = if (blurPx.isFinite()) blurPx.coerceIn(1f, 64f) else 1f
     val blurEffect = AndroidRenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.CLAMP)
     // Inner first (saturation boost), outer second (CLAMP blur) keeps colours natural
     val frosted = AndroidRenderEffect.createChainEffect(blurEffect, satEffect)
 
     return if (enableRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        shader != null && widthPx > 1f && heightPx > 1f && refractionPx > 0.5f
+        shader != null && widthPx > 1f && heightPx > 1f && safeRefractionPx > 0.5f
     ) {
         shader.setFloatUniform("resolution", widthPx, heightPx)
         shader.setFloatUniform("cornerRadius", cornerRadiusPx)
-        shader.setFloatUniform("bevelWidth", bevelPx)
-        shader.setFloatUniform("refractionPx", refractionPx)
-        shader.setFloatUniform("dispersion", dispersion)
+        shader.setFloatUniform("bevelWidth", safeBevelPx)
+        shader.setFloatUniform("refractionPx", safeRefractionPx)
+        shader.setFloatUniform("dispersion", safeDispersion)
         shader.setFloatUniform("isDark", if (isDark) 1f else 0f)
         val refractionEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
         AndroidRenderEffect.createChainEffect(refractionEffect, frosted)
@@ -143,6 +151,6 @@ fun buildBackdropRenderEffect(
 
 @RequiresApi(Build.VERSION_CODES.S)
 fun buildScrollBlurRenderEffect(radiusDp: Float, density: Float): AndroidRenderEffect {
-    val r = (radiusDp * density).coerceAtLeast(1f)
+    val r = (radiusDp * density).let { if (it.isFinite()) it.coerceIn(1f, 64f) else 1f }
     return AndroidRenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
 }

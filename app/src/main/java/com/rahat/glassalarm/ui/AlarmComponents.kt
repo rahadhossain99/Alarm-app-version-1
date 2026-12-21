@@ -28,7 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,22 +51,23 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import com.rahat.glassalarm.data.AlarmFormatters
 import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmTab
@@ -94,11 +96,13 @@ fun AppleCheckToggle(
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
     var isPressed by remember { mutableStateOf(false) }
+    // Latest values without restarting pointerInput mid-gesture: keying the
+    // gesture on `checked` cancelled it on drag-flip and left isPressed stuck.
+    val currentChecked by rememberUpdatedState(checked)
+    val currentOnCheckedChange by rememberUpdatedState(onCheckedChange)
 
     val trackColor by animateColorAsState(
-        targetValue = if (checked) {
-            if (colors.isLight) Color(0xFF34C759) else Color(0xFF30D158)
-        } else if (colors.isLight) Color(0xFFE9E9EB) else Color(0xFF39393D),
+        targetValue = if (checked) colors.toggleOn else colors.toggleOff,
         animationSpec = AppleMotion.cardGlow(),
         label = "toggleTrack"
     )
@@ -138,6 +142,7 @@ fun AppleCheckToggle(
             .size(width = 54.dp, height = 44.dp)
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
                 stateDescription = if (checked) "চালু" else "বন্ধ"
                 if (contentDescription != null) {
                     this.contentDescription = contentDescription
@@ -147,31 +152,55 @@ fun AppleCheckToggle(
                     true
                 }
             }
-            .pointerInput(checked) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     isPressed = true
                     var flippedByDrag = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            isPressed = false
-                            if (!flippedByDrag) {
-                                haptics.tick()
-                                onCheckedChange(!checked)
+                    // Vertical-dominant movement means the parent list is
+                    // scrolling: never toggle on the resulting up/cancel.
+                    var yieldedToScroll = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            val dx = change.position.x - down.position.x
+                            val dy = change.position.y - down.position.y
+                            if (!change.pressed) {
+                                val releasedInside = change.position.x >= -viewConfiguration.touchSlop &&
+                                    change.position.x <= size.width + viewConfiguration.touchSlop &&
+                                    change.position.y >= -viewConfiguration.touchSlop &&
+                                    change.position.y <= size.height + viewConfiguration.touchSlop
+                                if (!flippedByDrag && !yieldedToScroll && releasedInside &&
+                                    !change.isConsumed
+                                ) {
+                                    haptics.tick()
+                                    currentOnCheckedChange(!currentChecked)
+                                }
+                                break
                             }
-                            break
-                        }
-                        val dx = change.position.x - down.position.x
-                        if (!flippedByDrag && abs(dx) > size.width * 0.28f) {
-                            val target = dx > 0f
-                            if (target != checked) {
-                                flippedByDrag = true
-                                haptics.tick()
-                                onCheckedChange(target)
+                            if (!flippedByDrag && !yieldedToScroll &&
+                                abs(dy) > viewConfiguration.touchSlop && abs(dy) > abs(dx)
+                            ) {
+                                yieldedToScroll = true
+                                isPressed = false
                             }
+                            if (!yieldedToScroll && !flippedByDrag &&
+                                abs(dx) > size.width * 0.28f
+                            ) {
+                                val target = dx > 0f
+                                if (target != currentChecked) {
+                                    flippedByDrag = true
+                                    haptics.tick()
+                                    currentOnCheckedChange(target)
+                                }
+                            }
+                            // Once flipped horizontally, own the gesture so a
+                            // parent scrollable cannot steal it mid-drag.
+                            if (flippedByDrag) change.consume()
                         }
+                    } finally {
+                        isPressed = false
                     }
                 }
             },
@@ -189,15 +218,15 @@ fun AppleCheckToggle(
                 .offset(x = thumbOffset)
                 .width(thumbWidth)
                 .height(26.dp)
-                .shadow(4.dp, CircleShape, ambientColor = Color(0x28000000), spotColor = Color(0x18000000))
+                .shadow(4.dp, CircleShape, ambientColor = colors.shadowColor.copy(alpha = 0.16f), spotColor = colors.shadowColor.copy(alpha = 0.09f))
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(colors.thumb),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = GlassIcons.Check,
                 contentDescription = null,
-                tint = if (colors.isLight) Color(0xFF34C759) else Color(0xFF30D158),
+                tint = colors.toggleOn,
                 modifier = Modifier
                     .size(14.dp)
                     .graphicsLayer {
@@ -213,7 +242,7 @@ fun AppleCheckToggle(
 }
 
 /**
- * Custom iOS Glass Slider — orange accent track, ZERO Material 3 lavender/purple leakage!
+ * Custom iOS-style slider — orange accent track, no Material 3 lavender leakage.
  * Smooth expanding white glass capsule thumb on drag + integer-step haptic ticks.
  */
 @Composable
@@ -225,10 +254,14 @@ fun GlassEmeraldSlider(
 ) {
     val colors = LocalAppleColors.current
     var isDragging by remember { mutableStateOf(false) }
-    var lastStep by remember { mutableIntStateOf(value.roundToInt()) }
+    var lastStep by remember { mutableIntStateOf(if (value.isFinite()) value.roundToInt() else 0) }
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
 
-    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.001f)
-    val rawFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val span = (valueRange.endInclusive - valueRange.start)
+        .let { if (it.isFinite()) it.coerceAtLeast(0.001f) else 0.001f }
+    val rawFraction = if (value.isFinite()) {
+        ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    } else 0f
     val displayFraction by animateFloatAsState(
         targetValue = rawFraction,
         animationSpec = if (isDragging) spring(dampingRatio = 0.85f, stiffness = 1400f) else AppleMotion.sliderThumb(),
@@ -264,24 +297,41 @@ fun GlassEmeraldSlider(
                     if (step != lastStep) {
                         lastStep = step
                     }
-                    onValueChange(mapped)
+                    currentOnValueChange(mapped)
                 }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
-                        change.consume()
-                        isDragging = true
-                        updateAt(change.position.x)
-                    }
-                    if (dragStart != null) {
-                        horizontalDrag(dragStart.id) { change ->
+                    try {
+                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
                             change.consume()
+                            isDragging = true
                             updateAt(change.position.x)
                         }
+                        if (dragStart != null) {
+                            horizontalDrag(dragStart.id) { change ->
+                                change.consume()
+                                updateAt(change.position.x)
+                            }
+                        } else {
+                            // Null means up OR cancellation (e.g. the parent
+                            // list took over for a vertical scroll). Only a
+                            // near-stationary, unconsumed release is a tap;
+                            // a scroll must never make the slider jump.
+                            val release = currentEvent.changes.firstOrNull { it.id == down.id }
+                            val moved = if (release != null) {
+                                maxOf(
+                                    abs(release.position.x - down.position.x),
+                                    abs(release.position.y - down.position.y)
+                                )
+                            } else Float.MAX_VALUE
+                            if (release != null && !release.isConsumed &&
+                                moved <= viewConfiguration.touchSlop
+                            ) {
+                                updateAt(down.position.x)
+                            }
+                        }
+                    } finally {
                         isDragging = false
-                    } else {
-                        // Quick tap without vertical scroll
-                        updateAt(down.position.x)
                     }
                 }
             },
@@ -322,10 +372,10 @@ fun GlassEmeraldSlider(
                     elevation = if (isDragging) 10.dp else 5.dp,
                     shape = CircleShape,
                     ambientColor = colors.accent.copy(alpha = 0.25f),
-                    spotColor = Color(0x28000000)
+                    spotColor = colors.shadowColor.copy(alpha = 0.16f)
                 )
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(colors.thumb)
                 .border(
                     width = if (isDragging) 1.6.dp else 1.1.dp,
                     color = colors.accent.copy(alpha = if (isDragging) 0.85f else 0.35f),
@@ -353,9 +403,11 @@ fun FloatingGlassBottomBar(
     val glassConfig = LocalAppleGlassConfig.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val currentOnSelectTab by rememberUpdatedState(onSelectTab)
 
     val tabs = AlarmTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val barHeight = 66.dp
     val sidePad = 6.dp
     val sidePadPx = with(density) { sidePad.toPx() }
@@ -369,7 +421,7 @@ fun FloatingGlassBottomBar(
                 backdrop = backdrop,
                 config = glassConfig,
                 cornerRadius = barHeight / 2f,
-                blurRadiusOverride = glassConfig.blurRadiusDp.dp.coerceAtLeast(16.dp),
+                blurRadiusOverride = glassConfig.blurRadiusDp.dp.coerceIn(12.dp, 20.dp),
                 shadowElevation = 16.dp
             )
     ) {
@@ -384,14 +436,13 @@ fun FloatingGlassBottomBar(
         val puckScaleY = remember { Animatable(1f) }
         var isDraggingOrPressed by remember { mutableStateOf(false) }
         var lastHapticTab by remember { mutableIntStateOf(selectedIndex) }
-        var activeLift by remember { mutableFloatStateOf(0f) }
 
         val liftProgress by animateFloatAsState(
             targetValue = if (isDraggingOrPressed) 1f else 0f,
             animationSpec = AppleMotion.puckDeform(),
             label = "puckLift"
         )
-        activeLift = liftProgress
+        val activeLift = liftProgress
 
         var lastTabWidthPx by remember { mutableFloatStateOf(tabWidthPx) }
         LaunchedEffect(selectedIndex, tabWidthPx, isDraggingOrPressed) {
@@ -411,6 +462,7 @@ fun FloatingGlassBottomBar(
                 .fillMaxSize()
                 .pointerInput(tabs.size, tabWidthPx) {
                     awaitEachGesture {
+                      try {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                         isDraggingOrPressed = true
@@ -459,7 +511,7 @@ fun FloatingGlassBottomBar(
                             val targetIdx = (projected / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
                             lastHapticTab = targetIdx
                             isDraggingOrPressed = false
-                            onSelectTab(tabs[targetIdx])
+                            currentOnSelectTab(tabs[targetIdx])
                             scope.launch {
                                 puckOffsetPx.animateTo(
                                     targetValue = targetIdx * tabWidthPx,
@@ -468,19 +520,40 @@ fun FloatingGlassBottomBar(
                                 )
                             }
                         } else {
-                            val tappedIdx = ((down.position.x - sidePadPx) / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
-                            lastHapticTab = tappedIdx
+                            // Null slop result = tap-up OR cancellation.
+                            // Only select on a near-stationary, unconsumed
+                            // release inside the bar.
+                            val release = currentEvent.changes.firstOrNull { it.id == down.id }
+                            val moved = if (release != null) {
+                                maxOf(
+                                    abs(release.position.x - down.position.x),
+                                    abs(release.position.y - down.position.y)
+                                )
+                            } else Float.MAX_VALUE
                             isDraggingOrPressed = false
-                            onSelectTab(tabs[tappedIdx])
-                            scope.launch {
-                                puckOffsetPx.animateTo(tappedIdx * tabWidthPx, AppleMotion.puckSnap())
+                            if (release != null && !release.isConsumed &&
+                                moved <= viewConfiguration.touchSlop
+                            ) {
+                                val tappedIdx = ((down.position.x - sidePadPx) / tabWidthPx)
+                                    .toInt().coerceIn(0, tabs.lastIndex)
+                                lastHapticTab = tappedIdx
+                                currentOnSelectTab(tabs[tappedIdx])
+                                scope.launch {
+                                    puckOffsetPx.animateTo(tappedIdx * tabWidthPx, AppleMotion.puckSnap())
+                                }
+                            } else {
+                                scope.launch {
+                                    puckOffsetPx.animateTo(currentSelectedIndex * tabWidthPx, AppleMotion.puckSnap())
+                                }
                             }
                         }
-
+                      } finally {
+                        isDraggingOrPressed = false
                         scope.launch {
                             puckScaleX.animateTo(1f, AppleMotion.puckDeform())
                             puckScaleY.animateTo(1f, AppleMotion.puckDeform())
                         }
+                      }
                     }
                 }
         ) {
@@ -500,7 +573,7 @@ fun FloatingGlassBottomBar(
                         elevation = (2f + 10f * activeLift).dp,
                         shape = CircleShape,
                         ambientColor = colors.accent.copy(alpha = 0.16f + 0.14f * activeLift),
-                        spotColor = Color(0x1C000000)
+                        spotColor = colors.shadowColor.copy(alpha = 0.11f)
                     )
                     .clip(CircleShape)
                     .drawBehind {
@@ -512,9 +585,9 @@ fun FloatingGlassBottomBar(
                         if (activeLift > 0.02f) {
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    0.0f to Color.White.copy(alpha = 0.55f * activeLift),
+                                    0.0f to colors.thumb.copy(alpha = 0.55f * activeLift),
                                     0.5f to colors.accent.copy(alpha = 0.08f * activeLift),
-                                    1.0f to Color.White.copy(alpha = 0.30f * activeLift)
+                                    1.0f to colors.thumb.copy(alpha = 0.30f * activeLift)
                                 )
                             )
                         }
@@ -522,9 +595,9 @@ fun FloatingGlassBottomBar(
                         drawRoundRect(
                             brush = Brush.linearGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.45f + 0.50f * activeLift),
+                                    colors.thumb.copy(alpha = 0.45f + 0.50f * activeLift),
                                     colors.accent.copy(alpha = 0.14f + 0.24f * activeLift),
-                                    Color.White.copy(alpha = 0.35f + 0.45f * activeLift)
+                                    colors.thumb.copy(alpha = 0.35f + 0.45f * activeLift)
                                 )
                             ),
                             topLeft = Offset(rimStroke / 2f, rimStroke / 2f),
@@ -555,7 +628,16 @@ fun FloatingGlassBottomBar(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Tab
+                                selected = idx == selectedIndex
+                                contentDescription = tab.labelBn
+                                onClick(label = tab.labelBn) {
+                                    currentOnSelectTab(tab)
+                                    true
+                                }
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                     ) {
@@ -573,12 +655,15 @@ fun FloatingGlassBottomBar(
                         Text(
                             text = tab.labelBn,
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 color = tint,
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = if (activeFactor > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                fontSize = 11.sp,
+                                // ~1.35x with font padding kept, so Bengali
+                                // matra/conjuncts are not clipped.
+                                lineHeight = 15.sp,
+                                fontWeight = if (activeFactor > 0.5f) FontWeight.SemiBold else FontWeight.Medium
                             )
                         )
                     }

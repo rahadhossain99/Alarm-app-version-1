@@ -25,12 +25,19 @@ data class AlarmItem(
 )
 
 /**
- * Only a single primary dynamic snooze interval (5–120 min) is kept per user request.
+ * Fixed ringing behaviour (v2.5.0): the primary snooze is always 5 minutes
+ * (power button, volume keys, notification and the main ringing-screen
+ * button; 10/20/30 minutes are offered as secondary choices on the ringing
+ * screen only), gradual volume is always on, and the power button always
+ * snoozes. The [primarySnoozeMinutes], [gradualVolume] and
+ * [powerButtonAction] fields are kept only so existing references compile;
+ * [AlarmStore.loadSettings] forces them to the fixed values, so a value
+ * saved by an older version can never override the fixed behaviour.
  */
 @Immutable
 data class AlarmSettings(
     val ringDurationMinutes: Int = 5,
-    val primarySnoozeMinutes: Int = 30,
+    val primarySnoozeMinutes: Int = 5,
     val gradualVolume: Boolean = true,
     val powerButtonAction: PowerButtonAction = PowerButtonAction.SNOOZE,
     val selectedRingtoneUri: String = AlarmToneCatalog.defaultTone.uriString,
@@ -255,21 +262,23 @@ object AlarmStore {
         val raw = prefs.getString(KEY_SETTINGS, null) ?: return AlarmSettings()
         return runCatching {
             val o = JSONObject(raw)
-            // Safely ignores any legacy "secondarySnooze" key from v1.0.0 upgrades
-            val pb = runCatching { PowerButtonAction.valueOf(o.optString("powerBtn", "SNOOZE")) }
-                .getOrDefault(PowerButtonAction.SNOOZE)
+            // Safely ignores any legacy "secondarySnooze" key from v1.0.0 upgrades.
+            // Migration to fixed behaviour: whatever an older version saved for
+            // "primarySnooze", "gradualVolume" or "powerBtn" is deliberately
+            // ignored — primary snooze is always 5 minutes, gradual volume is
+            // always on, and the power button always snoozes.
             AlarmSettings(
-                ringDurationMinutes = o.optInt("ringDuration", 5).coerceIn(1, 30),
-                primarySnoozeMinutes = o.optInt("primarySnooze", 30).coerceIn(5, 120),
-                gradualVolume = o.optBoolean("gradualVolume", true),
-                powerButtonAction = pb,
+                ringDurationMinutes = 5,
+                primarySnoozeMinutes = 5,
+                gradualVolume = true,
+                powerButtonAction = PowerButtonAction.SNOOZE,
                 selectedRingtoneUri = o.optString("ringtoneUri", AlarmToneCatalog.defaultTone.uriString),
                 selectedRingtoneTitle = o.optString("ringtoneTitle", AlarmToneCatalog.defaultTone.titleBn),
-                hapticsEnabled = o.optBoolean("haptics", true),
+                hapticsEnabled = true,
                 darkTheme = o.optBoolean("darkTheme", false),
                 appearanceMode = o.optString("appearanceMode", "SYSTEM")
                     .takeIf { it == "SYSTEM" || it == "LIGHT" || it == "DARK" } ?: "SYSTEM",
-                maxSnoozeCount = o.optInt("maxSnoozeCount", 3).coerceIn(0, 20),
+                maxSnoozeCount = 3,
                 bedtimeReminderEnabled = o.optBoolean("bedtimeReminderEnabled", false),
                 bedtimeHour = o.optInt("bedtimeHour", 23).coerceIn(0, 23),
                 bedtimeMinute = o.optInt("bedtimeMinute", 0).coerceIn(0, 59)
@@ -279,16 +288,18 @@ object AlarmStore {
 
     fun saveSettings(context: Context, settings: AlarmSettings) {
         val o = JSONObject().apply {
-            put("ringDuration", settings.ringDurationMinutes)
-            put("primarySnooze", settings.primarySnoozeMinutes)
-            put("gradualVolume", settings.gradualVolume)
-            put("powerBtn", settings.powerButtonAction.name)
+            put("ringDuration", 5)
+            // Fixed behaviour: always persist the fixed values so stored data
+            // converges even if a stale settings copy is saved.
+            put("primarySnooze", 5)
+            put("gradualVolume", true)
+            put("powerBtn", PowerButtonAction.SNOOZE.name)
             put("ringtoneUri", settings.selectedRingtoneUri)
             put("ringtoneTitle", settings.selectedRingtoneTitle)
-            put("haptics", settings.hapticsEnabled)
+            put("haptics", true)
             put("darkTheme", settings.darkTheme)
             put("appearanceMode", settings.appearanceMode)
-            put("maxSnoozeCount", settings.maxSnoozeCount)
+            put("maxSnoozeCount", 3)
             put("bedtimeReminderEnabled", settings.bedtimeReminderEnabled)
             put("bedtimeHour", settings.bedtimeHour)
             put("bedtimeMinute", settings.bedtimeMinute)

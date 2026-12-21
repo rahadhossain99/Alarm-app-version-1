@@ -71,16 +71,22 @@ fun TopFadeBlur(
     config: AppleGlassConfig = LocalAppleGlassConfig.current,
     modifier: Modifier = Modifier
 ) {
-    val totalHeight = topInsets.topFadeHeight
+    val totalHeight = topInsets.topFadeHeight.coerceAtLeast(1.dp)
     val statusStop = (topInsets.statusBarTop / totalHeight).coerceIn(0f, 1f)
     val pillBottomStop = (topInsets.headerBottom / totalHeight).coerceIn(statusStop, 1f)
+    val tailStop = (pillBottomStop + (1f - pillBottomStop) * 0.55f).coerceIn(pillBottomStop, 1f)
+    // A transparent surface colour must never become a black band once an
+    // alpha is forced onto it; fall back to the theme background instead.
+    val baseColor = if (surfaceColor.alpha > 0f) surfaceColor
+        else if (isDark) Color(0xFF000000) else Color(0xFFF2F2F7)
 
-    val scrimBrush = remember(surfaceColor, statusStop, pillBottomStop) {
+    val scrimBrush = remember(baseColor, statusStop, pillBottomStop, tailStop) {
         Brush.verticalGradient(
-            0.0f to surfaceColor.copy(alpha = 0.92f),
-            statusStop to surfaceColor.copy(alpha = 0.92f),
-            pillBottomStop to surfaceColor.copy(alpha = 0.55f),
-            1.0f to Color.Transparent
+            0.0f to baseColor.copy(alpha = 0.92f),
+            statusStop to baseColor.copy(alpha = 0.92f),
+            pillBottomStop to baseColor.copy(alpha = 0.55f),
+            tailStop to baseColor.copy(alpha = 0.24f),
+            1.0f to baseColor.copy(alpha = 0f)
         )
     }
 
@@ -98,9 +104,11 @@ fun BottomFadeBlur(
     modifier: Modifier = Modifier,
     height: Dp = 112.dp
 ) {
+    // Transparent input would turn into a black band; draw nothing instead.
+    if (surfaceColor.alpha <= 0f) return
     val brush = remember(surfaceColor) {
         Brush.verticalGradient(
-            0.00f to Color.Transparent,
+            0.00f to surfaceColor.copy(alpha = 0f),
             0.45f to surfaceColor.copy(alpha = 0.35f),
             0.75f to surfaceColor.copy(alpha = 0.70f),
             1.00f to surfaceColor.copy(alpha = 0.92f)

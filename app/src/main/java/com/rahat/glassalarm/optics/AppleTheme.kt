@@ -9,8 +9,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 
 @Immutable
@@ -32,9 +34,20 @@ data class AppleColors(
     val accentTextOnTint: Color,
     val puck: Color,
     val sliderInactiveTrack: Color,
-    val danger: Color
+    val danger: Color,
+    /** Text/icons sitting on the orange accent (both themes). */
+    val onAccent: Color,
+    /** iOS switch green; reserved for toggle-on only. */
+    val toggleOn: Color,
+    val toggleOff: Color,
+    /** Switch/slider thumb and glass specular highlight (white both themes). */
+    val thumb: Color,
+    /** Base shadow/scrim colour; call sites apply their own alpha. */
+    val shadowColor: Color
 )
 
+// NOTE: `mintSurface` is a legacy name — its value is the quiet orange
+// accent tint (the app's single accent), not a green/pastel surface.
 private val LightAppleColors = AppleColors(
     isLight = true,
     background = Color(0xFFF2F2F7),
@@ -53,7 +66,12 @@ private val LightAppleColors = AppleColors(
     accentTextOnTint = Color(0xFFC93400),
     puck = Color(0xFFFFE9CC),
     sliderInactiveTrack = Color(0xFFE5E5EA),
-    danger = Color(0xFFFF3B30)
+    danger = Color(0xFFFF3B30),
+    onAccent = Color(0xFFFFFFFF),
+    toggleOn = Color(0xFF34C759),
+    toggleOff = Color(0xFFE9E9EB),
+    thumb = Color(0xFFFFFFFF),
+    shadowColor = Color(0xFF000000)
 )
 
 private val DarkAppleColors = AppleColors(
@@ -74,17 +92,47 @@ private val DarkAppleColors = AppleColors(
     accentTextOnTint = Color(0xFFFFB340),
     puck = Color(0xFF3A2A14),
     sliderInactiveTrack = Color(0xFF38383A),
-    danger = Color(0xFFFF453A)
+    danger = Color(0xFFFF453A),
+    onAccent = Color(0xFFFFFFFF),
+    toggleOn = Color(0xFF30D158),
+    toggleOff = Color(0xFF39393D),
+    thumb = Color(0xFFFFFFFF),
+    shadowColor = Color(0xFF000000)
 )
 
+/**
+ * Bengali-safe text token: ~1.35x line height with font padding kept and no
+ * first/last-line trimming, so matra/conjunct glyphs in large titles and
+ * clock times are never clipped.
+ */
+private fun bnTextStyle(sizeSp: Float, weight: FontWeight = FontWeight.Normal): TextStyle =
+    TextStyle(
+        fontSize = sizeSp.sp,
+        lineHeight = (sizeSp * 1.35f).sp,
+        fontWeight = weight,
+        platformStyle = PlatformTextStyle(includeFontPadding = true),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None
+        )
+    )
+
 private val AppleTypography = Typography(
-    headlineLarge = TextStyle(fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold),
-    titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold),
-    titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 17.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
-    labelMedium = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold),
-    labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
+    displayLarge = bnTextStyle(57f, FontWeight.Bold),
+    displayMedium = bnTextStyle(45f, FontWeight.Bold),
+    displaySmall = bnTextStyle(36f, FontWeight.Bold),
+    headlineLarge = bnTextStyle(34f, FontWeight.Bold),
+    headlineMedium = bnTextStyle(28f, FontWeight.Bold),
+    headlineSmall = bnTextStyle(24f, FontWeight.SemiBold),
+    titleLarge = bnTextStyle(22f, FontWeight.Bold),
+    titleMedium = bnTextStyle(17f, FontWeight.SemiBold),
+    titleSmall = bnTextStyle(14f, FontWeight.SemiBold),
+    bodyLarge = bnTextStyle(17f),
+    bodyMedium = bnTextStyle(15f),
+    bodySmall = bnTextStyle(13f),
+    labelLarge = bnTextStyle(14f, FontWeight.SemiBold),
+    labelMedium = bnTextStyle(13f, FontWeight.SemiBold),
+    labelSmall = bnTextStyle(12f)
 )
 
 val LocalAppleColors = staticCompositionLocalOf { LightAppleColors }
@@ -100,20 +148,40 @@ fun GlassAlarmTheme(
     val m3Scheme = if (darkTheme) {
         darkColorScheme(
             primary = appleColors.accent,
+            onPrimary = appleColors.onAccent,
+            primaryContainer = appleColors.mintSurface,
+            onPrimaryContainer = appleColors.accentTextOnTint,
             background = appleColors.background,
-            surface = appleColors.surface,
-            onPrimary = Color.White,
             onBackground = appleColors.ink,
-            onSurface = appleColors.ink
+            surface = appleColors.surface,
+            onSurface = appleColors.ink,
+            surfaceVariant = appleColors.chipNeutral,
+            onSurfaceVariant = appleColors.secondary,
+            outline = appleColors.border,
+            outlineVariant = appleColors.divider,
+            error = appleColors.danger,
+            onError = appleColors.onAccent,
+            inverseSurface = appleColors.ink,
+            inverseOnSurface = appleColors.background
         )
     } else {
         lightColorScheme(
             primary = appleColors.accent,
+            onPrimary = appleColors.onAccent,
+            primaryContainer = appleColors.mintSurface,
+            onPrimaryContainer = appleColors.accentTextOnTint,
             background = appleColors.background,
-            surface = appleColors.surface,
-            onPrimary = Color.White,
             onBackground = appleColors.ink,
-            onSurface = appleColors.ink
+            surface = appleColors.surface,
+            onSurface = appleColors.ink,
+            surfaceVariant = appleColors.chipNeutral,
+            onSurfaceVariant = appleColors.secondary,
+            outline = appleColors.border,
+            outlineVariant = appleColors.divider,
+            error = appleColors.danger,
+            onError = appleColors.onAccent,
+            inverseSurface = appleColors.ink,
+            inverseOnSurface = appleColors.background
         )
     }
 

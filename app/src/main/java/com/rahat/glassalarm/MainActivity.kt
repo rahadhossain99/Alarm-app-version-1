@@ -53,6 +53,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -64,7 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,6 +77,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.rahat.glassalarm.data.AlarmFormatters
 import com.rahat.glassalarm.data.AlarmItem
+import com.rahat.glassalarm.data.AlarmSettings
 import com.rahat.glassalarm.data.AlarmStore
 import com.rahat.glassalarm.data.AlarmTab
 import com.rahat.glassalarm.engine.AlarmReceiver
@@ -222,7 +223,9 @@ class MainActivity : ComponentActivity() {
 
             GlassAlarmTheme(darkTheme = darkTheme, glassConfig = glassConfig) {
                 val colors = LocalAppleColors.current
-                val haptics = rememberAppleHaptics(enabled = settings.hapticsEnabled)
+                // Haptics are fixed-on default behaviour in v2.5.0 (the
+                // settings toggle is gone), regardless of any legacy value.
+                val haptics = rememberAppleHaptics(enabled = true)
                 val backdrop = rememberLayerBackdropState()
                 val topInsets = rememberGlassTopBarInsets()
                 val currentSurface by animateColorAsState(
@@ -248,7 +251,7 @@ class MainActivity : ComponentActivity() {
                 )
 
                 CompositionLocalProvider(LocalAppleHaptics provides haptics) {
-                    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                    Box(modifier = Modifier.fillMaxSize().background(colors.shadowColor)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -287,7 +290,6 @@ class MainActivity : ComponentActivity() {
                                 when (tab) {
                                     AlarmTab.ALARMS -> AlarmsListTab(
                                         alarms = alarms,
-                                        settings = settings,
                                         topInsets = topInsets,
                                         onScrollCollapsedChange = { headerCollapsed = it },
                                         canScheduleExact = canScheduleExact,
@@ -397,8 +399,10 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onTestRingNow = { item ->
                                             val (t, p) = AlarmFormatters.formatTime12h(item.hour24, item.minute)
-                                            val snooze = item.customSnoozeMinutes ?: settings.primarySnoozeMinutes
-                                            val dur = item.customRingDurationMinutes ?: settings.ringDurationMinutes
+                                            // Fixed defaults, same as a real ring.
+                                            val defaults = AlarmSettings()
+                                            val snooze = defaults.primarySnoozeMinutes
+                                            val dur = defaults.ringDurationMinutes
                                             showFeedback("টেস্ট অ্যালার্ম চালু হচ্ছে: ${item.label}")
                                             sendBroadcast(
                                                 Intent(context, AlarmReceiver::class.java).apply {
@@ -408,7 +412,7 @@ class MainActivity : ComponentActivity() {
                                                     putExtra(AlarmScheduler.EXTRA_ALARM_TIME, "$t $p")
                                                     putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, snooze)
                                                     putExtra(AlarmScheduler.EXTRA_RING_DURATION, dur)
-                                                    putExtra(AlarmScheduler.EXTRA_VIBRATE, item.vibrate)
+                                                    putExtra(AlarmScheduler.EXTRA_VIBRATE, true)
                                                 }
                                             )
                                         },
@@ -542,9 +546,11 @@ class MainActivity : ComponentActivity() {
                                     Text(
                                         text = title,
                                         color = colors.ink,
-                                        fontSize = 15.5.sp,
+                                        fontSize = 15.sp,
+                                        lineHeight = 20.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -569,12 +575,16 @@ class MainActivity : ComponentActivity() {
                                             editingAlarm = null
                                             showEditor = true
                                         })
-                                        .padding(horizontal = 18.dp),
+                                        .semantics(mergeDescendants = true) {
+                                            role = Role.Button
+                                            contentDescription = "নতুন অ্যালার্ম যোগ করুন"
+                                        }
+                                        .padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Text("নতুন", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Icon(GlassIcons.Plus, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
+                                    Text("নতুন", color = colors.onAccent, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -592,12 +602,12 @@ class MainActivity : ComponentActivity() {
                             Row(
                                 modifier = Modifier
                                     .padding(horizontal = 20.dp)
-                                    .shadow(10.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.18f))
-                                    .clip(RoundedCornerShape(20.dp))
+                                    .shadow(10.dp, RoundedCornerShape(16.dp), ambientColor = colors.shadowColor.copy(alpha = 0.18f))
+                                    .clip(RoundedCornerShape(16.dp))
                                     // Neutral toast: near-black pill in light theme,
                                     // white pill in dark theme (ink/background swap).
                                     .background(colors.ink)
-                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -633,8 +643,11 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             text = "ফিরিয়ে আনুন",
                                             color = colors.accent,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -669,30 +682,39 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = pageScrimAlpha))
+                                    .background(colors.shadowColor.copy(alpha = pageScrimAlpha))
                             )
                         }
 
-                        // Add / Edit Alarm Modal Sheet (iOS UIModalPresentationPageSheet)
+                        // Add / Edit Alarm Modal Sheet (iOS UIModalPresentationPageSheet).
+                        // Keyed by alarm id (or "new") so the sheet always starts
+                        // from fresh state for the alarm being added/edited and
+                        // can never inherit stale wheel/scroll state.
                         if (showEditor) {
-                            AddEditAlarmSheet(
-                                editingAlarm = editingAlarm,
-                                globalSettings = settings,
-                                existingAlarms = alarms.toList(),
-                                onDismiss = { showEditor = false },
-                                onSave = { saved ->
-                                    val idx = alarms.indexOfFirst { it.id == saved.id }
-                                    if (idx >= 0) alarms[idx] = saved else alarms.add(0, saved)
-                                    AlarmStore.saveAlarms(context, alarms)
-                                    val scheduled = AlarmScheduler.scheduleAlarm(context, saved)
-                                    showFeedback(buildSaveFeedback(context, saved, scheduled))
-                                    showEditor = false
-                                },
-                                onDelete = { target ->
-                                    deleteWithUndo(target)
-                                    showEditor = false
-                                }
-                            )
+                            key(editingAlarm?.id ?: -1) {
+                                AddEditAlarmSheet(
+                                    editingAlarm = editingAlarm,
+                                    existingAlarms = alarms.toList(),
+                                    onDismiss = { showEditor = false },
+                                    onSave = { saved ->
+                                        val idx = alarms.indexOfFirst { it.id == saved.id }
+                                        if (idx >= 0) alarms[idx] = saved else alarms.add(0, saved)
+                                        AlarmStore.saveAlarms(context, alarms)
+                                        // Scheduling must never take the app down
+                                        // on save; a failure is reported as
+                                        // "not scheduled" in the feedback instead.
+                                        val scheduled = runCatching {
+                                            AlarmScheduler.scheduleAlarm(context, saved)
+                                        }.getOrDefault(false)
+                                        showFeedback(buildSaveFeedback(context, saved, scheduled))
+                                        showEditor = false
+                                    },
+                                    onDelete = { target ->
+                                        deleteWithUndo(target)
+                                        showEditor = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
