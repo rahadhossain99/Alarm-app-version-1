@@ -19,7 +19,9 @@ data class AlarmItem(
     val repeatDays: Set<Int> = emptySet(),
     val customSnoozeMinutes: Int? = null,
     val customRingDurationMinutes: Int? = null,
-    val vibrate: Boolean = true
+    val vibrate: Boolean = true,
+    /** Trigger moment (epoch millis) the user chose to skip once; null = no skip pending. */
+    val skipNextTriggerMillis: Long? = null
 )
 
 /**
@@ -34,7 +36,14 @@ data class AlarmSettings(
     val selectedRingtoneUri: String = AlarmToneCatalog.defaultTone.uriString,
     val selectedRingtoneTitle: String = AlarmToneCatalog.defaultTone.titleBn,
     val hapticsEnabled: Boolean = true,
-    val darkTheme: Boolean = false
+    val darkTheme: Boolean = false,
+    /** "SYSTEM", "LIGHT" or "DARK". */
+    val appearanceMode: String = "SYSTEM",
+    /** Maximum number of times a ringing alarm may be snoozed before snooze is refused. */
+    val maxSnoozeCount: Int = 3,
+    val bedtimeReminderEnabled: Boolean = false,
+    val bedtimeHour: Int = 23,
+    val bedtimeMinute: Int = 0
 )
 
 enum class PowerButtonAction(val labelBn: String) {
@@ -133,20 +142,34 @@ object AlarmFormatters {
     }
 
     fun nextTriggerMillis(alarm: AlarmItem, nowMillis: Long = System.currentTimeMillis()): Long {
+        val candidate = nextOccurrenceMillis(alarm, nowMillis)
+        val skip = alarm.skipNextTriggerMillis ?: return candidate
+        // Minute-level match: the skipped occurrence is dropped and the one
+        // after it is returned instead (for a one-time alarm that is simply
+        // the next day, same logic as repeating alarms).
+        return if (candidate / 60_000L == skip / 60_000L) {
+            nextOccurrenceMillis(alarm, candidate)
+        } else {
+            candidate
+        }
+    }
+
+    /** First occurrence strictly after [afterMillis], ignoring any pending skip. */
+    private fun nextOccurrenceMillis(alarm: AlarmItem, afterMillis: Long): Long {
         val cal = Calendar.getInstance().apply {
-            timeInMillis = nowMillis
+            timeInMillis = afterMillis
             set(Calendar.HOUR_OF_DAY, alarm.hour24)
             set(Calendar.MINUTE, alarm.minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
         if (alarm.repeatDays.isEmpty()) {
-            if (cal.timeInMillis <= nowMillis) cal.add(Calendar.DAY_OF_YEAR, 1)
+            if (cal.timeInMillis <= afterMillis) cal.add(Calendar.DAY_OF_YEAR, 1)
             return cal.timeInMillis
         }
         for (offset in 0..7) {
             val candidate = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }
-            if (candidate.get(Calendar.DAY_OF_WEEK) in alarm.repeatDays && candidate.timeInMillis > nowMillis) {
+            if (candidate.get(Calendar.DAY_OF_WEEK) in alarm.repeatDays && candidate.timeInMillis > afterMillis) {
                 return candidate.timeInMillis
             }
         }
@@ -195,7 +218,8 @@ object AlarmStore {
                             repeatDays = days,
                             customSnoozeMinutes = if (o.has("customSnooze") && !o.isNull("customSnooze")) o.getInt("customSnooze") else null,
                             customRingDurationMinutes = if (o.has("customDuration") && !o.isNull("customDuration")) o.getInt("customDuration") else null,
-                            vibrate = o.optBoolean("vibrate", true)
+                            vibrate = o.optBoolean("vibrate", true),
+                            skipNextTriggerMillis = if (o.has("skipNextTrigger") && !o.isNull("skipNextTrigger")) o.getLong("skipNextTrigger") else null
                         )
                     )
                 }
@@ -216,6 +240,7 @@ object AlarmStore {
                 if (a.customSnoozeMinutes != null) put("customSnooze", a.customSnoozeMinutes) else put("customSnooze", JSONObject.NULL)
                 if (a.customRingDurationMinutes != null) put("customDuration", a.customRingDurationMinutes) else put("customDuration", JSONObject.NULL)
                 put("vibrate", a.vibrate)
+                if (a.skipNextTriggerMillis != null) put("skipNextTrigger", a.skipNextTriggerMillis) else put("skipNextTrigger", JSONObject.NULL)
             }
             arr.put(o)
         }
@@ -241,7 +266,13 @@ object AlarmStore {
                 selectedRingtoneUri = o.optString("ringtoneUri", AlarmToneCatalog.defaultTone.uriString),
                 selectedRingtoneTitle = o.optString("ringtoneTitle", AlarmToneCatalog.defaultTone.titleBn),
                 hapticsEnabled = o.optBoolean("haptics", true),
-                darkTheme = o.optBoolean("darkTheme", false)
+                darkTheme = o.optBoolean("darkTheme", false),
+                appearanceMode = o.optString("appearanceMode", "SYSTEM")
+                    .takeIf { it == "SYSTEM" || it == "LIGHT" || it == "DARK" } ?: "SYSTEM",
+                maxSnoozeCount = o.optInt("maxSnoozeCount", 3).coerceIn(0, 20),
+                bedtimeReminderEnabled = o.optBoolean("bedtimeReminderEnabled", false),
+                bedtimeHour = o.optInt("bedtimeHour", 23).coerceIn(0, 23),
+                bedtimeMinute = o.optInt("bedtimeMinute", 0).coerceIn(0, 59)
             )
         }.getOrElse { AlarmSettings() }
     }
@@ -256,6 +287,11 @@ object AlarmStore {
             put("ringtoneTitle", settings.selectedRingtoneTitle)
             put("haptics", settings.hapticsEnabled)
             put("darkTheme", settings.darkTheme)
+            put("appearanceMode", settings.appearanceMode)
+            put("maxSnoozeCount", settings.maxSnoozeCount)
+            put("bedtimeReminderEnabled", settings.bedtimeReminderEnabled)
+            put("bedtimeHour", settings.bedtimeHour)
+            put("bedtimeMinute", settings.bedtimeMinute)
         }
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -269,7 +305,7 @@ object AlarmStore {
             hour24 = 5,
             minute = 30,
             label = "সকালের শুরু",
-            enabled = true,
+            enabled = false,
             repeatDays = setOf(
                 Calendar.SATURDAY, Calendar.SUNDAY, Calendar.MONDAY,
                 Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY

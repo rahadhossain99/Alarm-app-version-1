@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -55,7 +56,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +74,7 @@ import androidx.compose.ui.util.lerp
 import com.rahat.glassalarm.data.AlarmFormatters
 import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmSettings
+import com.rahat.glassalarm.engine.AlarmVolume
 import com.rahat.glassalarm.motion.AppleMotion
 import com.rahat.glassalarm.motion.LocalAppleHaptics
 import com.rahat.glassalarm.motion.applePressScale
@@ -100,6 +108,7 @@ private val PERIODS = listOf("AM", "PM")
 fun AddEditAlarmSheet(
     editingAlarm: AlarmItem?,
     globalSettings: AlarmSettings,
+    existingAlarms: List<AlarmItem> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (AlarmItem) -> Unit,
     onDelete: ((AlarmItem) -> Unit)? = null
@@ -125,27 +134,45 @@ fun AddEditAlarmSheet(
     var durationMin by remember(editingAlarm) {
         mutableIntStateOf(editingAlarm?.customRingDurationMinutes ?: globalSettings.ringDurationMinutes)
     }
+    var enabled by remember(editingAlarm) { mutableStateOf(editingAlarm?.enabled ?: true) }
+
+    val context = LocalContext.current
+    val currentHour24 = when {
+        !isPm && hour12 == 12 -> 0
+        isPm && hour12 != 12 -> hour12 + 12
+        else -> hour12
+    }
+    val duplicateAlarm = existingAlarms.firstOrNull { other ->
+        other.enabled &&
+            other.id != editingAlarm?.id &&
+            other.hour24 == currentHour24 &&
+            other.minute == minute
+    }
+    val volumeIsZero = remember { AlarmVolume.isAlarmVolumeZero(context) }
 
     val sheetOffsetY = remember { Animatable(0f) }
     val dismissThresholdPx = with(density) { 140.dp.toPx() }
 
     fun saveAndClose() {
         haptics.confirm()
-        val h24 = when {
-            !isPm && hour12 == 12 -> 0
-            isPm && hour12 != 12 -> hour12 + 12
-            else -> hour12
+        // Keep a pending "skip next" only if the time/repeat did not change.
+        val keepSkip = editingAlarm?.skipNextTriggerMillis?.takeIf { skip ->
+            skip > System.currentTimeMillis() &&
+                editingAlarm.hour24 == currentHour24 &&
+                editingAlarm.minute == minute &&
+                editingAlarm.repeatDays == repeatDays
         }
         val item = AlarmItem(
             id = editingAlarm?.id ?: ((System.currentTimeMillis() % 40_000L).toInt() + 200),
-            hour24 = h24,
+            hour24 = currentHour24,
             minute = minute,
             label = label.trim().ifEmpty { "অ্যালার্ম" },
-            enabled = true,
+            enabled = enabled,
             repeatDays = repeatDays,
             customSnoozeMinutes = snoozeMin,
             customRingDurationMinutes = durationMin,
-            vibrate = editingAlarm?.vibrate ?: true
+            vibrate = editingAlarm?.vibrate ?: true,
+            skipNextTriggerMillis = keepSkip
         )
         onSave(item)
     }
@@ -204,7 +231,6 @@ fun AddEditAlarmSheet(
                             onDragEnd = {
                                 val vy = velocityTracker.calculateVelocity().y
                                 if (sheetOffsetY.value > dismissThresholdPx || vy > 950f) {
-                                    haptics.tick()
                                     onDismiss()
                                 } else {
                                     scope.launch {
@@ -237,35 +263,50 @@ fun AddEditAlarmSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "বাতিল",
-                        color = colors.secondary,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
+                    Box(
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(CircleShape)
-                            .applePressScale(onClick = {
-                                haptics.tick()
-                                onDismiss()
-                            })
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
+                            .applePressScale(onClick = onDismiss)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "বাতিল"
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "বাতিল",
+                            color = colors.secondary,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                     Text(
                         text = if (editingAlarm == null) "নতুন অ্যালার্ম" else "অ্যালার্ম এডিট",
                         color = colors.ink,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = "সেভ",
-                        color = colors.accent,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Bold,
+                    Box(
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(CircleShape)
                             .applePressScale(onClick = { saveAndClose() })
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "সেভ"
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "সেভ",
+                            color = colors.accent,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
@@ -287,7 +328,37 @@ fun AddEditAlarmSheet(
                     }
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (duplicateAlarm != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "খেয়াল করুন: একই সময়ে আরেকটি চালু অ্যালার্ম আছে (${duplicateAlarm.label})। দুটোই একসঙ্গে বাজবে।",
+                        color = colors.danger,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "অ্যালার্ম চালু থাকবে",
+                        color = colors.ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    AppleCheckToggle(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
+                        contentDescription = "অ্যালার্ম চালু থাকবে"
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Label Input
                 Text("অ্যালার্মের নাম", color = colors.secondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -324,13 +395,17 @@ fun AddEditAlarmSheet(
                         val selected = dayConst in repeatDays
                         Box(
                             modifier = Modifier
-                                .size(41.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
                                 .background(if (selected) colors.accent else colors.chipNeutral)
                                 .applePressScale(glassBulge = true, onClick = {
-                                    haptics.tick()
                                     repeatDays = if (selected) repeatDays - dayConst else repeatDays + dayConst
-                                }),
+                                })
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Checkbox
+                                    contentDescription = shortBn
+                                    stateDescription = if (selected) "বাছা আছে" else "বাছা নেই"
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -347,7 +422,7 @@ fun AddEditAlarmSheet(
 
                 // Dynamic Notification Snooze / Re-ring Interval (5m .. 2 hours, FlowRow!)
                 Text(
-                    text = "নোটিফিকেশন স্নুজ বাটন (কতক্ষণ পর আবার বাজবে)",
+                    text = "স্নুজ চাপলে কতক্ষণ পর আবার বাজবে",
                     color = colors.secondary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
@@ -362,13 +437,17 @@ fun AddEditAlarmSheet(
                         val active = snoozeMin == mins
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 44.dp)
                                 .clip(CircleShape)
                                 .background(if (active) colors.accent else colors.chipNeutral)
-                                .applePressScale(glassBulge = true, onClick = {
-                                    haptics.tick()
-                                    snoozeMin = mins
-                                })
-                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                                .applePressScale(glassBulge = true, onClick = { snoozeMin = mins })
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.RadioButton
+                                    contentDescription = AlarmFormatters.formatMinutesBn(mins)
+                                    stateDescription = if (active) "বাছা আছে" else "বাছা নেই"
+                                }
+                                .padding(horizontal = 13.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = AlarmFormatters.formatMinutesBn(mins),
@@ -397,13 +476,17 @@ fun AddEditAlarmSheet(
                         val active = durationMin == mins
                         Box(
                             modifier = Modifier
+                                .heightIn(min = 44.dp)
                                 .clip(CircleShape)
                                 .background(if (active) colors.accent else colors.chipNeutral)
-                                .applePressScale(glassBulge = true, onClick = {
-                                    haptics.tick()
-                                    durationMin = mins
-                                })
-                                .padding(horizontal = 13.dp, vertical = 8.dp)
+                                .applePressScale(glassBulge = true, onClick = { durationMin = mins })
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.RadioButton
+                                    contentDescription = AlarmFormatters.formatMinutesBn(mins)
+                                    stateDescription = if (active) "বাছা আছে" else "বাছা নেই"
+                                }
+                                .padding(horizontal = 13.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = AlarmFormatters.formatMinutesBn(mins),
@@ -416,6 +499,16 @@ fun AddEditAlarmSheet(
                             )
                         }
                     }
+                }
+
+                if (volumeIsZero && enabled) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = "সতর্কতা: ফোনের অ্যালার্ম ভলিউম এখন শূন্য আছে। ভলিউম না বাড়ালে অ্যালার্মের শব্দ শোনা যাবে না।",
+                        color = colors.danger,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

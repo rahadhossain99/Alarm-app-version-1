@@ -16,6 +16,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -53,6 +55,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -70,10 +76,19 @@ import com.rahat.glassalarm.motion.rememberAppleHaptics
 import com.rahat.glassalarm.optics.GlassAlarmTheme
 import com.rahat.glassalarm.optics.LocalAppleColors
 import com.rahat.glassalarm.ui.GlassIcons
+import com.rahat.glassalarm.ui.formatBengaliDateBn
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 class AlarmRingActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // A queued second alarm reuses this activity; recreate so the
+        // label, time and snooze count refresh for the alarm now ringing.
+        setIntent(intent)
+        recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val settings = AlarmStore.loadSettings(this)
         // Ringing screen is always a dark, calm surface (like iOS lock screen),
@@ -104,6 +119,10 @@ class AlarmRingActivity : ComponentActivity() {
         val primarySnooze = intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, settings.primarySnoozeMinutes)
         val ringDuration = intent.getIntExtra(AlarmScheduler.EXTRA_RING_DURATION, settings.ringDurationMinutes)
         val vibrate = intent.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true)
+        // Safe defaults if the extras are absent (older intents / test rings).
+        val snoozeCount = intent.getIntExtra("snoozeCount", 0).coerceAtLeast(0)
+        val maxSnoozeCount = intent.getIntExtra("maxSnoozeCount", settings.maxSnoozeCount)
+        val snoozesLeft = maxSnoozeCount - snoozeCount
 
         fun triggerServiceAction(serviceAction: String) {
             startService(
@@ -114,13 +133,23 @@ class AlarmRingActivity : ComponentActivity() {
                     putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, primarySnooze)
                     putExtra(AlarmScheduler.EXTRA_RING_DURATION, ringDuration)
                     putExtra(AlarmScheduler.EXTRA_VIBRATE, vibrate)
+                    putExtra("snoozeCount", snoozeCount)
+                    putExtra("maxSnoozeCount", maxSnoozeCount)
                 }
             )
             finish()
         }
 
         setContent {
-            GlassAlarmTheme(darkTheme = settings.darkTheme) {
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (settings.appearanceMode) {
+                "LIGHT" -> false
+                "DARK" -> true
+                // Legacy installs only had darkTheme; honour it until the
+                // user picks an appearance explicitly in Settings.
+                else -> if (settings.darkTheme) true else systemDark
+            }
+            GlassAlarmTheme(darkTheme = darkTheme) {
                 val colors = LocalAppleColors.current
                 val haptics = rememberAppleHaptics(enabled = settings.hapticsEnabled)
                 val pulse = rememberInfiniteTransition(label = "ringPulse")
@@ -192,6 +221,13 @@ class AlarmRingActivity : ComponentActivity() {
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(text = label, color = Color.White.copy(alpha = 0.60f), fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = formatBengaliDateBn(),
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
 
                         Column(
@@ -199,32 +235,52 @@ class AlarmRingActivity : ComponentActivity() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            // Translucent grey snooze button on the dark ringing surface
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(58.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Color.White.copy(alpha = 0.14f))
-                                    .border(
-                                        0.5.dp,
-                                        Color.White.copy(alpha = 0.18f),
-                                        RoundedCornerShape(20.dp)
+                            if (snoozesLeft > 0) {
+                                // Translucent grey snooze button on the dark ringing surface
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(58.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(
+                                            0.5.dp,
+                                            Color.White.copy(alpha = 0.18f),
+                                            RoundedCornerShape(20.dp)
+                                        )
+                                        .applePressScale(glassBulge = true, onClick = {
+                                            haptics.impactMedium()
+                                            triggerServiceAction(AlarmRingingService.ACTION_SNOOZE)
+                                        })
+                                        .semantics(mergeDescendants = true) {
+                                            role = Role.Button
+                                            contentDescription =
+                                                "স্নুজ করুন, ${AlarmFormatters.formatSnoozeActionLabel(primarySnooze)}"
+                                        },
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(GlassIcons.SnoozeClock, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                    Spacer(modifier = Modifier.size(10.dp))
+                                    Text(
+                                        text = AlarmFormatters.formatSnoozeActionLabel(primarySnooze),
+                                        color = Color.White,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                                    .applePressScale(glassBulge = true, onClick = {
-                                        haptics.impactMedium()
-                                        triggerServiceAction(AlarmRingingService.ACTION_SNOOZE)
-                                    }),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(GlassIcons.SnoozeClock, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                Spacer(modifier = Modifier.size(10.dp))
+                                }
                                 Text(
-                                    text = AlarmFormatters.formatSnoozeActionLabel(primarySnooze),
-                                    color = Color.White,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = "আর ${AlarmFormatters.toBengaliNumber(snoozesLeft)} বার স্নুজ করা যাবে",
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            } else {
+                                Text(
+                                    text = "স্নুজের সীমা শেষ — এবার উঠে পড়ুন",
+                                    color = Color.White.copy(alpha = 0.70f),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
 
@@ -361,9 +417,14 @@ private fun AppleSlideToStopTrack(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier
+                .heightIn(min = 44.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onDismissed)
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "ট্যাপ করে অ্যালার্ম বন্ধ করুন"
+                }
+                .padding(horizontal = 12.dp, vertical = 12.dp)
         )
     }
 }

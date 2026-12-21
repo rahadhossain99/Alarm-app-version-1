@@ -2,9 +2,14 @@ package com.rahat.glassalarm.engine
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.rahat.glassalarm.data.ToneOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,9 +18,24 @@ import kotlinx.coroutines.withContext
 import java.io.FileInputStream
 
 object TonePreviewPlayer {
+    private const val AUTO_STOP_MS = 20_000L
+
     private val lock = Any()
     private var previewPlayer: MediaPlayer? = null
     @Volatile private var generation: Long = 0L
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoStopRunnable: Runnable? = null
+    private var audioManager: AudioManager? = null
+    private var focusRequest: AudioFocusRequest? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS ||
+            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        ) {
+            stop()
+        }
+    }
 
     fun loadAllTones(context: Context): List<ToneOption> {
         val list = mutableListOf<ToneOption>()
@@ -89,6 +109,11 @@ object TonePreviewPlayer {
             ++generation
         }
         if (uriString.isBlank()) return
+        if (!requestAudioFocus(context, myGen)) {
+            if (myGen == generation) onError()
+            return
+        }
+        scheduleAutoStop(myGen, onError)
 
         scope.launch(Dispatchers.IO) {
             val builtIn = AlarmToneCatalog.findBuiltIn(uriString)
@@ -139,9 +164,74 @@ object TonePreviewPlayer {
 
     private fun stopLocked() {
         generation++
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStopRunnable = null
+        abandonAudioFocusLocked()
         val mp = previewPlayer
         previewPlayer = null
         mp?.let(::releaseQuietly)
+    }
+
+    /** Preview never loops forever: it stops itself after 20 seconds. */
+    private fun scheduleAutoStop(gen: Long, onAutoStop: () -> Unit) {
+        synchronized(lock) {
+            if (gen != generation) return
+            autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+            val runnable = Runnable {
+                val stopped = synchronized(lock) {
+                    if (gen == generation) {
+                        stopLocked()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (stopped) onAutoStop()
+            }
+            autoStopRunnable = runnable
+            mainHandler.postDelayed(runnable, AUTO_STOP_MS)
+        }
+    }
+
+    /**
+     * Requests transient audio focus for the preview. AudioFocusRequest is
+     * API 26+, which is also this app's minSdk; the SDK check is kept as a
+     * guard so the call can never run on an older runtime.
+     */
+    private fun requestAudioFocus(context: Context, gen: Long): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val am = context.applicationContext
+            .getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
+            .build()
+        val result = runCatching { am.requestAudioFocus(request) }
+            .getOrDefault(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        if (result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false
+        synchronized(lock) {
+            if (gen != generation) {
+                // A newer preview (or a stop) superseded this one meanwhile.
+                runCatching { am.abandonAudioFocusRequest(request) }
+                return false
+            }
+            audioManager = am
+            focusRequest = request
+        }
+        return true
+    }
+
+    private fun abandonAudioFocusLocked() {
+        val request = focusRequest
+        focusRequest = null
+        if (request != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { audioManager?.abandonAudioFocusRequest(request) }
+        }
+        audioManager = null
     }
 
     private fun releaseQuietly(mp: MediaPlayer) {

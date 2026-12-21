@@ -1,6 +1,8 @@
 package com.rahat.glassalarm
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
@@ -25,6 +27,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +66,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +80,8 @@ import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmStore
 import com.rahat.glassalarm.data.AlarmTab
 import com.rahat.glassalarm.engine.AlarmReceiver
+import com.rahat.glassalarm.engine.AlarmVolume
+import com.rahat.glassalarm.engine.BedtimeReminder
 import com.rahat.glassalarm.engine.AlarmScheduler
 import com.rahat.glassalarm.engine.TonePreviewPlayer
 import com.rahat.glassalarm.motion.AppleMotion
@@ -94,6 +104,9 @@ import com.rahat.glassalarm.ui.FloatingGlassBottomBar
 import com.rahat.glassalarm.ui.GlassIcons
 import com.rahat.glassalarm.ui.SettingsTab
 import com.rahat.glassalarm.ui.SoundsTab
+import com.rahat.glassalarm.ui.effectiveNextTriggerMillis
+import com.rahat.glassalarm.ui.formatDayAndClockBn
+import com.rahat.glassalarm.ui.formatDurationUntilBn
 import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
@@ -119,29 +132,55 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             var settings by remember { mutableStateOf(AlarmStore.loadSettings(context)) }
-            var glassConfig by remember { mutableStateOf(AppleGlassConfig()) }
+            val glassConfig = remember { AppleGlassConfig() }
             val alarms = remember {
                 mutableStateListOf<AlarmItem>().apply { addAll(AlarmStore.loadAlarms(context)) }
             }
             val tones = remember { TonePreviewPlayer.loadAllTones(context) }
             val uiScope = rememberCoroutineScope()
             var feedbackMessage by remember { mutableStateOf<String?>(null) }
+            // Deleted alarm waiting out its 5-second undo window (alarm to index).
+            var pendingUndo by remember { mutableStateOf<Pair<AlarmItem, Int>?>(null) }
             var canScheduleExact by remember { mutableStateOf(AlarmScheduler.canScheduleExact(context)) }
+            var notificationsGranted by remember { mutableStateOf(areNotificationsGranted(context)) }
+            var canUseFullScreen by remember { mutableStateOf(canUseFullScreenIntent(context)) }
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         canScheduleExact = AlarmScheduler.canScheduleExact(context)
+                        notificationsGranted = areNotificationsGranted(context)
+                        canUseFullScreen = canUseFullScreenIntent(context)
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
-            LaunchedEffect(feedbackMessage) {
+            LaunchedEffect(feedbackMessage, pendingUndo) {
                 if (feedbackMessage != null) {
-                    delay(2200L)
+                    val waitMs = when {
+                        pendingUndo != null -> 5_000L
+                        (feedbackMessage?.length ?: 0) > 45 -> 4_200L
+                        else -> 2_400L
+                    }
+                    delay(waitMs)
                     feedbackMessage = null
+                    pendingUndo = null
                 }
+            }
+
+            fun showFeedback(message: String) {
+                pendingUndo = null
+                feedbackMessage = message
+            }
+
+            fun deleteWithUndo(target: AlarmItem) {
+                val index = alarms.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+                AlarmScheduler.cancelAlarm(context, target.id)
+                alarms.removeAll { it.id == target.id }
+                AlarmStore.saveAlarms(context, alarms)
+                pendingUndo = target to index
+                feedbackMessage = "অ্যালার্ম মুছে ফেলা হয়েছে"
             }
             var playingUri by remember { mutableStateOf<String?>(null) }
             var selectedTab by remember { mutableStateOf(AlarmTab.ALARMS) }
@@ -150,9 +189,18 @@ class MainActivity : ComponentActivity() {
             var headerCollapsed by remember { mutableStateOf(false) }
             LaunchedEffect(selectedTab) { headerCollapsed = false }
 
-            // Dynamically sync status & navigation bar icon polarity with in-app darkTheme!
-            DisposableEffect(settings.darkTheme) {
-                val style = if (settings.darkTheme) {
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (settings.appearanceMode) {
+                "LIGHT" -> false
+                "DARK" -> true
+                // Legacy installs only had darkTheme; honour it until the
+                // user picks an appearance explicitly in Settings.
+                else -> if (settings.darkTheme) true else systemDark
+            }
+
+            // Keep status & navigation bar icon polarity in sync with the theme.
+            DisposableEffect(darkTheme) {
+                val style = if (darkTheme) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -162,8 +210,8 @@ class MainActivity : ComponentActivity() {
                     window.isNavigationBarContrastEnforced = false
                 }
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !settings.darkTheme
-                    isAppearanceLightNavigationBars = !settings.darkTheme
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
                 }
                 onDispose {}
             }
@@ -172,7 +220,7 @@ class MainActivity : ComponentActivity() {
                 onDispose { TonePreviewPlayer.stop() }
             }
 
-            GlassAlarmTheme(darkTheme = settings.darkTheme, glassConfig = glassConfig) {
+            GlassAlarmTheme(darkTheme = darkTheme, glassConfig = glassConfig) {
                 val colors = LocalAppleColors.current
                 val haptics = rememberAppleHaptics(enabled = settings.hapticsEnabled)
                 val backdrop = rememberLayerBackdropState()
@@ -243,11 +291,41 @@ class MainActivity : ComponentActivity() {
                                         topInsets = topInsets,
                                         onScrollCollapsedChange = { headerCollapsed = it },
                                         canScheduleExact = canScheduleExact,
+                                        notificationsGranted = notificationsGranted,
+                                        canUseFullScreenIntent = canUseFullScreen,
                                         onRequestExactPermission = {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                                 runCatching {
                                                     startActivity(
                                                         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                            data = Uri.parse("package:$packageName")
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onOpenNotificationSettings = {
+                                            runCatching {
+                                                startActivity(
+                                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                                    }
+                                                )
+                                            }.onFailure {
+                                                runCatching {
+                                                    startActivity(
+                                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                            data = Uri.parse("package:$packageName")
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onOpenFullScreenSettings = {
+                                            if (Build.VERSION.SDK_INT >= 34) {
+                                                runCatching {
+                                                    startActivity(
+                                                        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
                                                             data = Uri.parse("package:$packageName")
                                                         }
                                                     )
@@ -260,24 +338,68 @@ class MainActivity : ComponentActivity() {
                                                 val updated = item.copy(enabled = enabled)
                                                 alarms[idx] = updated
                                                 AlarmStore.saveAlarms(context, alarms)
-                                                if (enabled) AlarmScheduler.scheduleAlarm(context, updated)
-                                                else AlarmScheduler.cancelAlarm(context, updated.id)
+                                                if (enabled) {
+                                                    val scheduled = AlarmScheduler.scheduleAlarm(context, updated)
+                                                    when {
+                                                        !scheduled -> showFeedback(
+                                                            "চালু হয়েছে, কিন্তু নির্ভুল সময়ে বাজানোর অনুমতি নেই — উপরের বার্তা থেকে অনুমতি দিন"
+                                                        )
+                                                        AlarmVolume.isAlarmVolumeZero(context) -> showFeedback(
+                                                            "চালু হয়েছে, তবে অ্যালার্মের ভলিউম শূন্য আছে — ভলিউম বাড়িয়ে নিন"
+                                                        )
+                                                    }
+                                                } else {
+                                                    AlarmScheduler.cancelAlarm(context, updated.id)
+                                                }
                                             }
                                         },
                                         onEditAlarm = { item ->
                                             editingAlarm = item
                                             showEditor = true
                                         },
-                                        onDeleteAlarm = { target ->
-                                            AlarmScheduler.cancelAlarm(context, target.id)
-                                            alarms.removeAll { it.id == target.id }
-                                            AlarmStore.saveAlarms(context, alarms)
+                                        onDeleteAlarm = { target -> deleteWithUndo(target) },
+                                        onSkipNext = { item ->
+                                            val idx = alarms.indexOfFirst { it.id == item.id }
+                                            if (idx >= 0) {
+                                                val skipped = effectiveNextTriggerMillis(item)
+                                                val updated = item.copy(skipNextTriggerMillis = skipped)
+                                                alarms[idx] = updated
+                                                AlarmStore.saveAlarms(context, alarms)
+                                                val scheduled = AlarmScheduler.scheduleAlarm(context, updated)
+                                                showFeedback(
+                                                    if (scheduled) {
+                                                        "শুধু পরেরবার (${formatDayAndClockBn(skipped)}) বাদ যাবে • তারপর ${formatDayAndClockBn(effectiveNextTriggerMillis(updated))}-এ বাজবে"
+                                                    } else {
+                                                        "পরেরবার বাদ দেওয়া হয়েছে, কিন্তু নির্ভুল সময়ে বাজানোর অনুমতি নেই"
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        onUndoSkip = { item ->
+                                            val idx = alarms.indexOfFirst { it.id == item.id }
+                                            if (idx >= 0) {
+                                                val updated = item.copy(skipNextTriggerMillis = null)
+                                                alarms[idx] = updated
+                                                AlarmStore.saveAlarms(context, alarms)
+                                                val scheduled = AlarmScheduler.scheduleAlarm(context, updated)
+                                                showFeedback(
+                                                    if (scheduled) {
+                                                        "বাদ দেওয়া ফিরিয়ে আনা হয়েছে • ${formatDayAndClockBn(effectiveNextTriggerMillis(updated))}-এ বাজবে"
+                                                    } else {
+                                                        "ফিরিয়ে আনা হয়েছে, কিন্তু নির্ভুল সময়ে বাজানোর অনুমতি নেই"
+                                                    }
+                                                )
+                                            }
+                                        },
+                                        onAddAlarm = {
+                                            editingAlarm = null
+                                            showEditor = true
                                         },
                                         onTestRingNow = { item ->
                                             val (t, p) = AlarmFormatters.formatTime12h(item.hour24, item.minute)
                                             val snooze = item.customSnoozeMinutes ?: settings.primarySnoozeMinutes
                                             val dur = item.customRingDurationMinutes ?: settings.ringDurationMinutes
-                                            feedbackMessage = "টেস্ট অ্যালার্ম চালু হচ্ছে: ${item.label}"
+                                            showFeedback("টেস্ট অ্যালার্ম চালু হচ্ছে: ${item.label}")
                                             sendBroadcast(
                                                 Intent(context, AlarmReceiver::class.java).apply {
                                                     action = AlarmScheduler.ACTION_TRIGGER_ALARM
@@ -305,7 +427,14 @@ class MainActivity : ComponentActivity() {
                                             )
                                             alarms.add(0, created)
                                             AlarmStore.saveAlarms(context, alarms)
-                                            AlarmScheduler.scheduleAlarm(context, created)
+                                            val scheduled = AlarmScheduler.scheduleAlarm(context, created)
+                                            showFeedback(
+                                                if (scheduled) {
+                                                    "অ্যালার্ম যোগ হয়েছে • ${formatDayAndClockBn(effectiveNextTriggerMillis(created))}-এ বাজবে"
+                                                } else {
+                                                    "অ্যালার্ম যোগ হয়েছে, কিন্তু নির্ভুল সময়ে বাজানোর অনুমতি নেই"
+                                                }
+                                            )
                                         }
                                     )
 
@@ -326,6 +455,9 @@ class MainActivity : ComponentActivity() {
                                                 TonePreviewPlayer.stop()
                                                 playingUri = null
                                             } else {
+                                                if (AlarmVolume.isAlarmVolumeZero(context)) {
+                                                    showFeedback("অ্যালার্মের ভলিউম শূন্য আছে — শব্দ শোনা যাবে না, ভলিউম বাড়িয়ে নিন")
+                                                }
                                                 playingUri = tone.uriString
                                                 TonePreviewPlayer.playPreview(context, tone.uriString, uiScope) { playingUri = null }
                                             }
@@ -334,14 +466,23 @@ class MainActivity : ComponentActivity() {
 
                                     AlarmTab.SETTINGS -> SettingsTab(
                                         settings = settings,
-                                        glassConfig = glassConfig,
                                         topInsets = topInsets,
                                         onScrollCollapsedChange = { headerCollapsed = it },
                                         onSettingsChange = { updated ->
+                                            val bedtimeChanged =
+                                                updated.bedtimeReminderEnabled != settings.bedtimeReminderEnabled ||
+                                                    updated.bedtimeHour != settings.bedtimeHour ||
+                                                    updated.bedtimeMinute != settings.bedtimeMinute
                                             settings = updated
                                             AlarmStore.saveSettings(context, updated)
-                                        },
-                                        onGlassConfigChange = { glassConfig = it }
+                                            if (bedtimeChanged) {
+                                                if (updated.bedtimeReminderEnabled) {
+                                                    BedtimeReminder.schedule(context, updated)
+                                                } else {
+                                                    BedtimeReminder.cancel(context)
+                                                }
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -352,7 +493,7 @@ class MainActivity : ComponentActivity() {
                             backdrop = backdrop,
                             topInsets = topInsets,
                             surfaceColor = currentSurface,
-                            isDark = settings.darkTheme,
+                            isDark = darkTheme,
                             config = glassConfig,
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
@@ -364,7 +505,7 @@ class MainActivity : ComponentActivity() {
                         // Contextual Single-Row Top Header Pill (zero overlap!)
                         val (headerIcon, headerTitle) = when (selectedTab) {
                             AlarmTab.ALARMS -> GlassIcons.Bell to (if (headerCollapsed) "অ্যালার্ম" else "গ্লাস অ্যালার্ম")
-                            AlarmTab.SOUNDS -> GlassIcons.MusicTone to (if (headerCollapsed) "সাউন্ড স্টুডিও" else "গ্লাস অ্যালার্ম")
+                            AlarmTab.SOUNDS -> GlassIcons.MusicTone to (if (headerCollapsed) "সাউন্ড" else "গ্লাস অ্যালার্ম")
                             AlarmTab.SETTINGS -> GlassIcons.SettingsGear to (if (headerCollapsed) "সেটিংস" else "গ্লাস অ্যালার্ম")
                         }
 
@@ -425,7 +566,6 @@ class MainActivity : ComponentActivity() {
                                         .clip(CircleShape)
                                         .background(colors.accent)
                                         .applePressScale(glassBulge = true, onClick = {
-                                            haptics.impactMedium()
                                             editingAlarm = null
                                             showEditor = true
                                         })
@@ -449,21 +589,55 @@ class MainActivity : ComponentActivity() {
                                 .navigationBarsPadding()
                                 .padding(bottom = 86.dp)
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f))
-                                    .clip(CircleShape)
+                                    .padding(horizontal = 20.dp)
+                                    .shadow(10.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.18f))
+                                    .clip(RoundedCornerShape(20.dp))
                                     // Neutral toast: near-black pill in light theme,
                                     // white pill in dark theme (ink/background swap).
                                     .background(colors.ink)
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = feedbackMessage ?: "",
                                     color = colors.background,
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                val undo = pendingUndo
+                                if (undo != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(44.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                val (alarm, index) = undo
+                                                alarms.add(index.coerceIn(0, alarms.size), alarm)
+                                                AlarmStore.saveAlarms(context, alarms)
+                                                if (alarm.enabled) {
+                                                    AlarmScheduler.scheduleAlarm(context, alarm)
+                                                }
+                                                showFeedback("অ্যালার্ম ফিরিয়ে আনা হয়েছে")
+                                            }
+                                            .semantics(mergeDescendants = true) {
+                                                role = Role.Button
+                                                contentDescription = "মুছে ফেলা অ্যালার্ম ফিরিয়ে আনুন"
+                                            }
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "ফিরিয়ে আনুন",
+                                            color = colors.accent,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -504,19 +678,18 @@ class MainActivity : ComponentActivity() {
                             AddEditAlarmSheet(
                                 editingAlarm = editingAlarm,
                                 globalSettings = settings,
+                                existingAlarms = alarms.toList(),
                                 onDismiss = { showEditor = false },
                                 onSave = { saved ->
                                     val idx = alarms.indexOfFirst { it.id == saved.id }
                                     if (idx >= 0) alarms[idx] = saved else alarms.add(0, saved)
                                     AlarmStore.saveAlarms(context, alarms)
-                                    AlarmScheduler.scheduleAlarm(context, saved)
-                                    feedbackMessage = "সেভ হয়েছে • ${AlarmFormatters.formatTimeUntilBn(AlarmFormatters.nextTriggerMillis(saved))}"
+                                    val scheduled = AlarmScheduler.scheduleAlarm(context, saved)
+                                    showFeedback(buildSaveFeedback(context, saved, scheduled))
                                     showEditor = false
                                 },
                                 onDelete = { target ->
-                                    AlarmScheduler.cancelAlarm(context, target.id)
-                                    alarms.removeAll { it.id == target.id }
-                                    AlarmStore.saveAlarms(context, alarms)
+                                    deleteWithUndo(target)
                                     showEditor = false
                                 }
                             )
@@ -526,4 +699,54 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** Notification permission is only a runtime permission on API 33+. */
+private fun areNotificationsGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(
+        context, Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
+/** Full-screen intent access can be revoked by the user on API 34+. */
+private fun canUseFullScreenIntent(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 34) return true
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return true
+    return runCatching { manager.canUseFullScreenIntent() }.getOrDefault(true)
+}
+
+/**
+ * Honest save feedback: remaining time and sleep length for an enabled alarm,
+ * a plain "it is off" note for a disabled one, and a clear warning when the
+ * system would not let us schedule it exactly.
+ */
+private fun buildSaveFeedback(context: Context, saved: AlarmItem, scheduled: Boolean): String {
+    if (!saved.enabled) {
+        return "সেভ হয়েছে • অ্যালার্মটি বন্ধ আছে, চালু করলে বাজবে"
+    }
+    if (!scheduled) {
+        return "সেভ হয়েছে, কিন্তু নির্ভুল সময়ে বাজানোর অনুমতি নেই — অ্যালার্ম ট্যাবের বার্তা থেকে অনুমতি দিন"
+    }
+    val trigger = effectiveNextTriggerMillis(saved)
+    val duration = formatDurationUntilBn(trigger)
+    val message = StringBuilder()
+    message.append("সেভ হয়েছে • ")
+    message.append(formatDayAndClockBn(trigger))
+    message.append("-এ বাজবে, ")
+    message.append(duration)
+    message.append(" বাকি")
+    // Sleep length only makes sense for a morning alarm within the next day.
+    val triggerHour = Calendar.getInstance().apply { timeInMillis = trigger }
+        .get(Calendar.HOUR_OF_DAY)
+    val withinADay = trigger - System.currentTimeMillis() in 0..(16L * 60L * 60L * 1000L)
+    if (triggerHour in 4..11 && withinADay) {
+        message.append(" • এখন ঘুমালে প্রায় ")
+        message.append(duration)
+        message.append(" ঘুম হবে")
+    }
+    if (AlarmVolume.isAlarmVolumeZero(context)) {
+        message.append(" • সতর্কতা: অ্যালার্মের ভলিউম শূন্য আছে")
+    }
+    return message.toString()
 }

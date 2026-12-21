@@ -24,6 +24,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.rahat.glassalarm.AlarmRingActivity
 import com.rahat.glassalarm.data.AlarmFormatters
+import com.rahat.glassalarm.data.AlarmSettings
 import com.rahat.glassalarm.data.AlarmStore
 import com.rahat.glassalarm.data.PowerButtonAction
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,17 @@ class AlarmRingingService : Service() {
         const val ACTION_SNOOZE = "com.rahat.glassalarm.SERVICE_SNOOZE"
     }
 
+    /** Everything needed to ring one alarm; queued alarms wait in this form. */
+    private data class RingRequest(
+        val alarmId: Int,
+        val label: String,
+        val time: String,
+        val snoozeMinutes: Int,
+        val ringDurationMinutes: Int,
+        val vibrate: Boolean,
+        val snoozeCount: Int
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
@@ -56,12 +68,20 @@ class AlarmRingingService : Service() {
     private var isScreenOffRegistered = false
     private var ringStartedAtMs = 0L
 
+    private var isRinging = false
     private var currentAlarmId = -1
     private var currentLabel = "অ্যালার্ম"
     private var currentTime = ""
     private var currentSnoozeMinutes = 30
     private var currentRingDuration = 5
     private var currentVibrate = true
+    private var currentSnoozeCount = 0
+    private var currentMaxSnoozeCount = 3
+
+    // Alarms that fired while another was already ringing; they ring in
+    // arrival order once the current one is dismissed, snoozed or auto-stops,
+    // so a second alarm at the same minute is never silently lost.
+    private val ringQueue = mutableListOf<RingRequest>()
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -71,7 +91,7 @@ class AlarmRingingService : Service() {
             val settings = AlarmStore.loadSettings(this@AlarmRingingService)
             when (settings.powerButtonAction) {
                 PowerButtonAction.SNOOZE -> performSnooze(currentSnoozeMinutes)
-                PowerButtonAction.DISMISS -> stopRinging()
+                PowerButtonAction.DISMISS -> dismissCurrent()
                 PowerButtonAction.NONE -> Unit
             }
         }
@@ -93,25 +113,67 @@ class AlarmRingingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISMISS -> {
-                stopRinging()
+                if (isRinging) dismissCurrent() else stopRingingService()
                 return START_NOT_STICKY
             }
             ACTION_SNOOZE -> {
-                val mins = intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
-                performSnooze(mins)
+                if (isRinging) {
+                    val mins = intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
+                    performSnooze(mins)
+                }
                 return START_NOT_STICKY
             }
         }
 
-        TonePreviewPlayer.stop()
+        if (intent == null) return START_NOT_STICKY
+
         val settings = AlarmStore.loadSettings(this)
-        currentAlarmId = intent?.getIntExtra(AlarmScheduler.EXTRA_ALARM_ID, -1) ?: -1
-        currentLabel = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "অ্যালার্ম"
-        currentTime = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_TIME) ?: ""
-        currentSnoozeMinutes = (intent?.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, settings.primarySnoozeMinutes) ?: settings.primarySnoozeMinutes).coerceIn(1, 180)
-        currentRingDuration = (intent?.getIntExtra(AlarmScheduler.EXTRA_RING_DURATION, settings.ringDurationMinutes) ?: settings.ringDurationMinutes).coerceIn(1, 30)
-        currentVibrate = intent?.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true) ?: true
+        val request = RingRequest(
+            alarmId = intent.getIntExtra(AlarmScheduler.EXTRA_ALARM_ID, -1),
+            label = AlarmScheduler.stripSnoozeSuffix(
+                intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "অ্যালার্ম"
+            ),
+            time = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_TIME) ?: "",
+            snoozeMinutes = intent.getIntExtra(
+                AlarmScheduler.EXTRA_SNOOZE_MINUTES,
+                settings.primarySnoozeMinutes
+            ).coerceIn(1, 180),
+            ringDurationMinutes = intent.getIntExtra(
+                AlarmScheduler.EXTRA_RING_DURATION,
+                settings.ringDurationMinutes
+            ).coerceIn(1, 30),
+            vibrate = intent.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true),
+            snoozeCount = intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_COUNT, 0).coerceAtLeast(0)
+        )
+
+        if (isRinging) {
+            // Another alarm fired while this one is ringing: queue it instead
+            // of replacing (and losing) either alarm. A duplicate start for
+            // the alarm already ringing is ignored.
+            if (request.alarmId != currentAlarmId) {
+                ringQueue.removeAll { it.alarmId == request.alarmId }
+                ringQueue.add(request)
+                refreshRingingNotification()
+            }
+            return START_NOT_STICKY
+        }
+
+        startRinging(request, settings)
+        return START_NOT_STICKY
+    }
+
+    private fun startRinging(request: RingRequest, settings: AlarmSettings) {
+        TonePreviewPlayer.stop()
+        currentAlarmId = request.alarmId
+        currentLabel = request.label
+        currentTime = request.time
+        currentSnoozeMinutes = request.snoozeMinutes
+        currentRingDuration = request.ringDurationMinutes
+        currentVibrate = request.vibrate
+        currentSnoozeCount = request.snoozeCount
+        currentMaxSnoozeCount = settings.maxSnoozeCount.coerceAtLeast(0)
         ringStartedAtMs = System.currentTimeMillis()
+        isRinging = true
 
         val notification = buildRingingNotification()
         val baseType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -140,10 +202,13 @@ class AlarmRingingService : Service() {
         }
 
         startAlarmAudio(settings.selectedRingtoneUri, settings.gradualVolume)
-        if (currentVibrate) startVibration()
+        if (currentVibrate) startVibration() else runCatching { vibrator?.cancel() }
         scheduleAutoStop()
+    }
 
-        return START_NOT_STICKY
+    private fun refreshRingingNotification() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(NOTIFICATION_ID, buildRingingNotification())
     }
 
     private fun buildRingingNotification(): Notification {
@@ -153,6 +218,8 @@ class AlarmRingingService : Service() {
             putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, currentLabel)
             putExtra(AlarmScheduler.EXTRA_ALARM_TIME, currentTime)
             putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
+            putExtra("snoozeCount", currentSnoozeCount)
+            putExtra("maxSnoozeCount", currentMaxSnoozeCount)
         }
         val fullScreenPending = PendingIntent.getActivity(
             this,
@@ -168,23 +235,16 @@ class AlarmRingingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Single dynamic snooze button matching the user's selected interval!
-        val snoozePending = PendingIntent.getService(
-            this,
-            12,
-            Intent(this, AlarmRingingService::class.java).apply {
-                action = ACTION_SNOOZE
-                putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val contentText = buildString {
             if (currentTime.isNotBlank()) append("$currentTime • ")
             append("বাজবে ${AlarmFormatters.formatMinutesBn(currentRingDuration)}")
+            if (ringQueue.isNotEmpty()) {
+                append(" • অপেক্ষমাণ: ")
+                append(ringQueue.joinToString(", ") { it.label })
+            }
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ALARM)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ALARM)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(currentLabel)
             .setContentText(contentText)
@@ -196,8 +256,23 @@ class AlarmRingingService : Service() {
             .setFullScreenIntent(fullScreenPending, true)
             .setContentIntent(fullScreenPending)
             .addAction(0, "বন্ধ করুন", dismissPending)
-            .addAction(0, AlarmFormatters.formatSnoozeActionLabel(currentSnoozeMinutes), snoozePending)
-            .build()
+
+        // Single dynamic snooze button matching the user's selected interval,
+        // hidden once the snooze limit for this alarm has been reached.
+        if (currentSnoozeCount < currentMaxSnoozeCount) {
+            val snoozePending = PendingIntent.getService(
+                this,
+                12,
+                Intent(this, AlarmRingingService::class.java).apply {
+                    action = ACTION_SNOOZE
+                    putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, AlarmFormatters.formatSnoozeActionLabel(currentSnoozeMinutes), snoozePending)
+        }
+
+        return builder.build()
     }
 
     private fun startAlarmAudio(toneUriStr: String, gradual: Boolean) {
@@ -284,7 +359,7 @@ class AlarmRingingService : Service() {
         autoStopJob = serviceScope.launch {
             delay(currentRingDuration.coerceIn(1, 30) * 60_000L)
             postMissedNotification()
-            stopRinging()
+            finishCurrentAlarm()
         }
     }
 
@@ -301,15 +376,40 @@ class AlarmRingingService : Service() {
     }
 
     private fun performSnooze(minutes: Int) {
-        AlarmScheduler.scheduleSnooze(
+        if (!isRinging) return
+        // Snooze limit reached: refuse the snooze and keep ringing; the alarm
+        // must not silence itself.
+        if (currentSnoozeCount >= currentMaxSnoozeCount) return
+        val scheduled = AlarmScheduler.scheduleSnooze(
             context = this,
             alarmId = currentAlarmId,
             label = currentLabel,
             snoozeMinutes = minutes,
             ringDurationMinutes = currentRingDuration,
-            vibrate = currentVibrate
+            vibrate = currentVibrate,
+            snoozeCount = currentSnoozeCount + 1
         )
-        stopRinging()
+        // If the snooze could not be scheduled (e.g. exact-alarm permission
+        // revoked), keep ringing rather than going silent with no re-ring.
+        if (scheduled) finishCurrentAlarm()
+    }
+
+    private fun dismissCurrent() {
+        if (!isRinging) return
+        AlarmScheduler.clearPendingSnooze(this, currentAlarmId)
+        finishCurrentAlarm()
+    }
+
+    /** Ends the current alarm and immediately starts the next queued one, if any. */
+    private fun finishCurrentAlarm() {
+        autoStopJob?.cancel()
+        autoStopJob = null
+        if (ringQueue.isNotEmpty()) {
+            val next = ringQueue.removeAt(0)
+            startRinging(next, AlarmStore.loadSettings(this))
+        } else {
+            stopRingingService()
+        }
     }
 
     private fun stopAudio() {
@@ -322,9 +422,11 @@ class AlarmRingingService : Service() {
         mediaPlayer = null
     }
 
-    private fun stopRinging() {
+    private fun stopRingingService() {
         autoStopJob?.cancel()
         autoStopJob = null
+        isRinging = false
+        ringQueue.clear()
         stopAudio()
         runCatching { vibrator?.cancel() }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -336,6 +438,8 @@ class AlarmRingingService : Service() {
             runCatching { unregisterReceiver(screenOffReceiver) }
             isScreenOffRegistered = false
         }
+        isRinging = false
+        ringQueue.clear()
         stopAudio()
         runCatching { vibrator?.cancel() }
         serviceScope.cancel()

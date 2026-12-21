@@ -60,6 +60,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.rahat.glassalarm.data.AlarmFormatters
+import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmTab
 import com.rahat.glassalarm.motion.AppleMotion
 import com.rahat.glassalarm.motion.LocalAppleHaptics
@@ -68,6 +76,7 @@ import com.rahat.glassalarm.optics.LocalAppleColors
 import com.rahat.glassalarm.optics.LocalAppleGlassConfig
 import com.rahat.glassalarm.optics.appleLiquidGlass
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -79,7 +88,8 @@ import kotlin.math.roundToInt
 fun AppleCheckToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
@@ -122,11 +132,21 @@ fun AppleCheckToggle(
         label = "checkRot"
     )
 
+    // 44dp tall touch target; the visible track stays 54x32 centered inside.
     Box(
         modifier = modifier
-            .size(width = 54.dp, height = 32.dp)
-            .clip(CircleShape)
-            .background(trackColor)
+            .size(width = 54.dp, height = 44.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Switch
+                stateDescription = if (checked) "চালু" else "বন্ধ"
+                if (contentDescription != null) {
+                    this.contentDescription = contentDescription
+                }
+                onClick(label = if (checked) "বন্ধ করুন" else "চালু করুন") {
+                    onCheckedChange(!checked)
+                    true
+                }
+            }
             .pointerInput(checked) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -154,9 +174,16 @@ fun AppleCheckToggle(
                         }
                     }
                 }
-            }
-            .padding(3.dp)
+            },
+        contentAlignment = Alignment.Center
     ) {
+        Box(
+            modifier = Modifier
+                .size(width = 54.dp, height = 32.dp)
+                .clip(CircleShape)
+                .background(trackColor)
+                .padding(3.dp)
+        ) {
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
@@ -181,6 +208,7 @@ fun AppleCheckToggle(
                     }
             )
         }
+        }
     }
 }
 
@@ -196,7 +224,6 @@ fun GlassEmeraldSlider(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppleColors.current
-    val haptics = LocalAppleHaptics.current
     var isDragging by remember { mutableStateOf(false) }
     var lastStep by remember { mutableIntStateOf(value.roundToInt()) }
 
@@ -236,7 +263,6 @@ fun GlassEmeraldSlider(
                     val step = mapped.roundToInt()
                     if (step != lastStep) {
                         lastStep = step
-                        haptics.tick()
                     }
                     onValueChange(mapped)
                 }
@@ -325,7 +351,6 @@ fun FloatingGlassBottomBar(
 ) {
     val colors = LocalAppleColors.current
     val glassConfig = LocalAppleGlassConfig.current
-    val haptics = LocalAppleHaptics.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
 
@@ -426,7 +451,6 @@ fun FloatingGlassBottomBar(
                                 val nearest = (next / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
                                 if (nearest != lastHapticTab) {
                                     lastHapticTab = nearest
-                                    haptics.tick()
                                 }
                             }
 
@@ -447,7 +471,6 @@ fun FloatingGlassBottomBar(
                             val tappedIdx = ((down.position.x - sidePadPx) / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
                             lastHapticTab = tappedIdx
                             isDraggingOrPressed = false
-                            haptics.tick()
                             onSelectTab(tabs[tappedIdx])
                             scope.launch {
                                 puckOffsetPx.animateTo(tappedIdx * tabWidthPx, AppleMotion.puckSnap())
@@ -562,5 +585,120 @@ fun FloatingGlassBottomBar(
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared Bengali date/time helpers + skip-aware next-trigger calculation.
+// Kept internal so MainActivity / AlarmRingActivity can reuse them.
+// ---------------------------------------------------------------------------
+
+private val BN_WEEKDAYS_FULL = mapOf(
+    Calendar.SATURDAY to "শনিবার",
+    Calendar.SUNDAY to "রবিবার",
+    Calendar.MONDAY to "সোমবার",
+    Calendar.TUESDAY to "মঙ্গলবার",
+    Calendar.WEDNESDAY to "বুধবার",
+    Calendar.THURSDAY to "বৃহস্পতিবার",
+    Calendar.FRIDAY to "শুক্রবার"
+)
+
+private val BN_MONTHS = listOf(
+    "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
+    "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"
+)
+
+/** True while a "skip next occurrence" is still in the future. */
+internal fun isSkipActive(alarm: AlarmItem, nowMillis: Long = System.currentTimeMillis()): Boolean {
+    val skip = alarm.skipNextTriggerMillis ?: return false
+    return skip > nowMillis
+}
+
+/**
+ * Next trigger that will actually ring, honouring skipNextTriggerMillis.
+ * Safe whether or not AlarmFormatters.nextTriggerMillis is already skip-aware:
+ * if it returns the skipped instant we step past it, otherwise we use it as-is.
+ */
+internal fun effectiveNextTriggerMillis(
+    alarm: AlarmItem,
+    nowMillis: Long = System.currentTimeMillis()
+): Long {
+    val next = AlarmFormatters.nextTriggerMillis(alarm, nowMillis)
+    val skip = alarm.skipNextTriggerMillis ?: return next
+    if (skip <= nowMillis) return next
+    // Same minute as the skipped occurrence -> the ring after that one.
+    return if (next / 60_000L == skip / 60_000L) {
+        AlarmFormatters.nextTriggerMillis(alarm, skip + 60_000L)
+    } else {
+        next
+    }
+}
+
+private fun bengaliPeriodWord(hour24: Int): String = when (hour24) {
+    in 4..11 -> "সকাল"
+    in 12..15 -> "দুপুর"
+    in 16..17 -> "বিকেল"
+    in 18..19 -> "সন্ধ্যা"
+    else -> "রাত"
+}
+
+/** e.g. "সকাল ৬:৩০", "রাত ১০:০৫" — Bengali digits, no leading zero on the hour. */
+internal fun formatBengaliClockBn(hour24: Int, minute: Int): String {
+    val h12 = when (val h = hour24 % 12) {
+        0 -> 12
+        else -> h
+    }
+    val mm = minute.toString().padStart(2, '0')
+    val hourBn = AlarmFormatters.toBengaliNumber(h12)
+    val minuteBn = mm.map { ch ->
+        if (ch in '0'..'9') AlarmFormatters.toBengaliNumber(ch - '0') else ch.toString()
+    }.joinToString("")
+    return "${bengaliPeriodWord(hour24)} $hourBn:$minuteBn"
+}
+
+/** e.g. "আজ রাত ১০:৩০", "আগামীকাল সকাল ৬:৩০", "শুক্রবার সকাল ৬:৩০". */
+internal fun formatDayAndClockBn(
+    triggerMillis: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = triggerMillis }
+    val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+
+    fun sameDay(a: Calendar, b: Calendar): Boolean =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
+            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+
+    val dayWord = when {
+        sameDay(cal, nowCal) -> "আজ"
+        sameDay(cal, tomorrowCal) -> "আগামীকাল"
+        else -> BN_WEEKDAYS_FULL[cal.get(Calendar.DAY_OF_WEEK)] ?: ""
+    }
+    val clock = formatBengaliClockBn(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+    return if (dayWord.isEmpty()) clock else "$dayWord $clock"
+}
+
+/** e.g. "শুক্রবার, ২১ ডিসেম্বর" for the ringing screen. */
+internal fun formatBengaliDateBn(millis: Long = System.currentTimeMillis()): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    val weekday = BN_WEEKDAYS_FULL[cal.get(Calendar.DAY_OF_WEEK)] ?: ""
+    val day = AlarmFormatters.toBengaliNumber(cal.get(Calendar.DAY_OF_MONTH))
+    val month = BN_MONTHS.getOrElse(cal.get(Calendar.MONTH)) { "" }
+    return "$weekday, $day $month"
+}
+
+/** Plain duration in Bengali digits, e.g. "৭ ঘণ্টা ২০ মিনিট", "২০ মিনিট", "১ মিনিটেরও কম". */
+internal fun formatDurationUntilBn(
+    targetMillis: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
+    val diffMin = ((targetMillis - nowMillis).coerceAtLeast(0L) / 60_000L).toInt()
+    if (diffMin <= 0) return "১ মিনিটেরও কম"
+    val hours = diffMin / 60
+    val mins = diffMin % 60
+    return when {
+        hours == 0 -> "${AlarmFormatters.toBengaliNumber(mins)} মিনিট"
+        mins == 0 -> "${AlarmFormatters.toBengaliNumber(hours)} ঘণ্টা"
+        else -> "${AlarmFormatters.toBengaliNumber(hours)} ঘণ্টা ${AlarmFormatters.toBengaliNumber(mins)} মিনিট"
     }
 }
