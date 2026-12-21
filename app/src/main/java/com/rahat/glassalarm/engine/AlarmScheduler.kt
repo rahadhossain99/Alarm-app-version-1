@@ -11,65 +11,60 @@ import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmStore
 
 object AlarmScheduler {
-
     const val ACTION_TRIGGER_ALARM = "com.rahat.glassalarm.ACTION_TRIGGER_ALARM"
-    const val ACTION_DISMISS_ALARM = "com.rahat.glassalarm.ACTION_DISMISS_ALARM"
-    const val ACTION_SNOOZE_PRIMARY = "com.rahat.glassalarm.ACTION_SNOOZE_PRIMARY"
-    const val ACTION_SNOOZE_SECONDARY = "com.rahat.glassalarm.ACTION_SNOOZE_SECONDARY"
-
     const val EXTRA_ALARM_ID = "extra_alarm_id"
     const val EXTRA_ALARM_LABEL = "extra_alarm_label"
     const val EXTRA_ALARM_TIME = "extra_alarm_time"
     const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
     const val EXTRA_RING_DURATION = "extra_ring_duration"
     const val EXTRA_VIBRATE = "extra_vibrate"
+    const val EXTRA_IS_SNOOZE = "extra_is_snooze"
+
+    private fun mainRequestCode(alarmId: Int): Int = alarmId and 0x1FFFFFFF
+    private fun snoozeRequestCode(alarmId: Int): Int = (alarmId and 0x1FFFFFFF) or 0x40000000
+    private fun showRequestCode(alarmId: Int): Int = (alarmId and 0x1FFFFFFF) or 0x20000000
 
     fun canScheduleExact(context: Context): Boolean {
-        val am = context.getSystemService(AlarmManager::class.java) ?: return false
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) am.canScheduleExactAlarms() else true
     }
 
-    fun scheduleAlarm(context: Context, alarm: AlarmItem): Long {
-        val am = context.getSystemService(AlarmManager::class.java) ?: return 0L
+    fun scheduleAlarm(context: Context, alarm: AlarmItem) {
+        if (!alarm.enabled) {
+            cancelAlarm(context, alarm.id)
+            return
+        }
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val settings = AlarmStore.loadSettings(context)
         val triggerAt = AlarmFormatters.nextTriggerMillis(alarm)
         val (timeText, period) = AlarmFormatters.formatTime12h(alarm.hour24, alarm.minute)
-        val snoozeMin = alarm.customSnoozeMinutes ?: settings.primarySnoozeMinutes
-        val durationMin = alarm.customRingDurationMinutes ?: settings.ringDurationMinutes
 
-        val triggerIntent = Intent(context, AlarmReceiver::class.java).apply {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = ACTION_TRIGGER_ALARM
             putExtra(EXTRA_ALARM_ID, alarm.id)
             putExtra(EXTRA_ALARM_LABEL, alarm.label)
             putExtra(EXTRA_ALARM_TIME, "$timeText $period")
-            putExtra(EXTRA_SNOOZE_MINUTES, snoozeMin)
-            putExtra(EXTRA_RING_DURATION, durationMin)
+            // Single primary snooze: per-alarm override if explicitly set, otherwise global primarySnoozeMinutes
+            putExtra(EXTRA_SNOOZE_MINUTES, alarm.customSnoozeMinutes ?: settings.primarySnoozeMinutes)
+            putExtra(EXTRA_RING_DURATION, alarm.customRingDurationMinutes ?: settings.ringDurationMinutes)
             putExtra(EXTRA_VIBRATE, alarm.vibrate)
+            putExtra(EXTRA_IS_SNOOZE, false)
         }
-
-        val pi = PendingIntent.getBroadcast(
+        val pending = PendingIntent.getBroadcast(
             context,
-            alarm.id,
-            triggerIntent,
+            mainRequestCode(alarm.id),
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val showIntent = PendingIntent.getActivity(
             context,
-            alarm.id,
+            showRequestCode(alarm.id),
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         runCatching {
-            if (canScheduleExact(context)) {
-                val info = AlarmManager.AlarmClockInfo(triggerAt, showIntent)
-                am.setAlarmClock(info, pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-            }
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pending)
         }
-        return triggerAt
     }
 
     fun scheduleSnooze(
@@ -79,71 +74,57 @@ object AlarmScheduler {
         snoozeMinutes: Int,
         ringDurationMinutes: Int,
         vibrate: Boolean
-    ): Long {
-        val am = context.getSystemService(AlarmManager::class.java) ?: return 0L
+    ) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val triggerAt = System.currentTimeMillis() + snoozeMinutes.coerceIn(1, 180) * 60_000L
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = triggerAt }
-        val (timeText, period) = AlarmFormatters.formatTime12h(
-            cal.get(java.util.Calendar.HOUR_OF_DAY),
-            cal.get(java.util.Calendar.MINUTE)
-        )
+        val (t, p) = AlarmFormatters.formatTime12h(cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
 
-        val triggerIntent = Intent(context, AlarmReceiver::class.java).apply {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = ACTION_TRIGGER_ALARM
             putExtra(EXTRA_ALARM_ID, alarmId)
             putExtra(EXTRA_ALARM_LABEL, "$label (স্নুজ)")
-            putExtra(EXTRA_ALARM_TIME, "$timeText $period")
+            putExtra(EXTRA_ALARM_TIME, "$t $p")
             putExtra(EXTRA_SNOOZE_MINUTES, snoozeMinutes)
             putExtra(EXTRA_RING_DURATION, ringDurationMinutes)
             putExtra(EXTRA_VIBRATE, vibrate)
+            putExtra(EXTRA_IS_SNOOZE, true)
         }
-
-        val pi = PendingIntent.getBroadcast(
+        val pending = PendingIntent.getBroadcast(
             context,
-            alarmId + 50_000,
-            triggerIntent,
+            snoozeRequestCode(alarmId),
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val showIntent = PendingIntent.getActivity(
             context,
-            alarmId + 50_000,
+            showRequestCode(alarmId),
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         runCatching {
-            if (canScheduleExact(context)) {
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pi)
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-            }
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, showIntent), pending)
         }
-        return triggerAt
     }
 
     fun cancelAlarm(context: Context, alarmId: Int) {
-        val am = context.getSystemService(AlarmManager::class.java) ?: return
-        listOf(alarmId, alarmId + 50_000).forEach { reqCode ->
-            val intent = Intent(context, AlarmReceiver::class.java).apply {
-                action = ACTION_TRIGGER_ALARM
-            }
-            val pi = PendingIntent.getBroadcast(
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val baseIntent = Intent(context, AlarmReceiver::class.java).apply { action = ACTION_TRIGGER_ALARM }
+        listOf(mainRequestCode(alarmId), snoozeRequestCode(alarmId)).forEach { code ->
+            val pending = PendingIntent.getBroadcast(
                 context,
-                reqCode,
-                intent,
+                code,
+                baseIntent,
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             )
-            if (pi != null) {
-                am.cancel(pi)
-                pi.cancel()
+            if (pending != null) {
+                am.cancel(pending)
+                pending.cancel()
             }
         }
     }
 
     fun rescheduleAll(context: Context) {
-        AlarmStore.loadAlarms(context)
-            .filter { it.enabled }
-            .forEach { scheduleAlarm(context, it) }
+        AlarmStore.loadAlarms(context).filter { it.enabled }.forEach { scheduleAlarm(context, it) }
     }
 }

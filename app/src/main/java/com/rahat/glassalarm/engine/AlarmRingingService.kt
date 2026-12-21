@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -19,6 +20,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.rahat.glassalarm.AlarmRingActivity
 import com.rahat.glassalarm.data.AlarmFormatters
 import com.rahat.glassalarm.data.AlarmStore
@@ -34,262 +37,307 @@ import kotlinx.coroutines.launch
 class AlarmRingingService : Service() {
 
     companion object {
-        const val CHANNEL_ID = "glass_alarm_ringing_channel"
-        const val NOTIFICATION_ID = 4091
-        const val STATUS_NOTIFICATION_ID = 4092
+        const val CHANNEL_ALARM = "glass_alarm_ring_channel_v2"
+        const val CHANNEL_MISSED = "glass_alarm_missed_channel_v2"
+        const val NOTIFICATION_ID = 9001
+        private const val MISSED_BASE_ID = 9500
+
+        const val ACTION_START = "com.rahat.glassalarm.SERVICE_START"
+        const val ACTION_DISMISS = "com.rahat.glassalarm.SERVICE_DISMISS"
+        const val ACTION_SNOOZE = "com.rahat.glassalarm.SERVICE_SNOOZE"
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
+    private var volumeRampJob: Job? = null
     private var autoStopJob: Job? = null
-    private var volumeFadeJob: Job? = null
-    private var screenOffReceiver: BroadcastReceiver? = null
+    private var isScreenOffRegistered = false
+    private var ringStartedAtMs = 0L
 
-    private var currentAlarmId: Int = 101
-    private var currentLabel: String = "অ্যালার্ম"
-    private var currentSnoozeMin: Int = 30
-    private var currentDurationMin: Int = 5
-    private var currentVibrate: Boolean = true
+    private var currentAlarmId = -1
+    private var currentLabel = "অ্যালার্ম"
+    private var currentTime = ""
+    private var currentSnoozeMinutes = 30
+    private var currentRingDuration = 5
+    private var currentVibrate = true
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+            // Guard against spurious dimming right when alarm begins
+            if (System.currentTimeMillis() - ringStartedAtMs < 1500L) return
+            val settings = AlarmStore.loadSettings(this@AlarmRingingService)
+            when (settings.powerButtonAction) {
+                PowerButtonAction.SNOOZE -> performSnooze(currentSnoozeMinutes)
+                PowerButtonAction.DISMISS -> stopRinging()
+                PowerButtonAction.NONE -> Unit
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val settings = AlarmStore.loadSettings(this)
-        currentAlarmId = intent?.getIntExtra(AlarmScheduler.EXTRA_ALARM_ID, 101) ?: 101
-        currentLabel = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "অ্যালার্ম"
-        val timeText = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_TIME) ?: ""
-        currentSnoozeMin = intent?.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, settings.primarySnoozeMinutes)
-            ?: settings.primarySnoozeMinutes
-        currentDurationMin = intent?.getIntExtra(AlarmScheduler.EXTRA_RING_DURATION, settings.ringDurationMinutes)
-            ?: settings.ringDurationMinutes
-        currentVibrate = intent?.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true) ?: true
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannels()
+        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
 
-        createChannel()
-        val notification = buildRingingNotification(
-            timeText = timeText,
-            label = currentLabel,
-            primarySnoozeMin = currentSnoozeMin,
-            secondarySnoozeMin = settings.secondarySnoozeMinutes,
-            ringDurationMin = currentDurationMin
-        )
-        startForeground(NOTIFICATION_ID, notification)
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_DISMISS -> {
+                stopRinging()
+                return START_NOT_STICKY
+            }
+            ACTION_SNOOZE -> {
+                val mins = intent.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
+                performSnooze(mins)
+                return START_NOT_STICKY
+            }
+        }
+
+        val settings = AlarmStore.loadSettings(this)
+        currentAlarmId = intent?.getIntExtra(AlarmScheduler.EXTRA_ALARM_ID, -1) ?: -1
+        currentLabel = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "অ্যালার্ম"
+        currentTime = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_TIME) ?: ""
+        currentSnoozeMinutes = (intent?.getIntExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, settings.primarySnoozeMinutes) ?: settings.primarySnoozeMinutes).coerceIn(1, 180)
+        currentRingDuration = (intent?.getIntExtra(AlarmScheduler.EXTRA_RING_DURATION, settings.ringDurationMinutes) ?: settings.ringDurationMinutes).coerceIn(1, 30)
+        currentVibrate = intent?.getBooleanExtra(AlarmScheduler.EXTRA_VIBRATE, true) ?: true
+        ringStartedAtMs = System.currentTimeMillis()
+
+        val notification = buildRingingNotification()
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        } else 0
+
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+
+        if (!isScreenOffRegistered && settings.powerButtonAction != PowerButtonAction.NONE) {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            isScreenOffRegistered = true
+        }
 
         startAlarmAudio(settings.selectedRingtoneUri, settings.gradualVolume)
         if (currentVibrate) startVibration()
-        registerPowerButtonHandler(settings.powerButtonAction)
+        scheduleAutoStop()
 
-        // Auto-stop cleanly after configured ring duration
-        autoStopJob?.cancel()
-        autoStopJob = serviceScope.launch {
-            delay(currentDurationMin.coerceIn(1, 30) * 60_000L)
-            stopSelf()
-        }
+        return START_STICKY
+    }
 
-        // Launch clean pure-white full-screen ringing UI
-        val ringIntent = Intent(this, AlarmRingActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    private fun buildRingingNotification(): Notification {
+        val fullScreenIntent = Intent(this, AlarmRingActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(AlarmScheduler.EXTRA_ALARM_ID, currentAlarmId)
             putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, currentLabel)
-            putExtra(AlarmScheduler.EXTRA_ALARM_TIME, timeText)
-            putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMin)
-            putExtra(AlarmScheduler.EXTRA_RING_DURATION, currentDurationMin)
-            putExtra(AlarmScheduler.EXTRA_VIBRATE, currentVibrate)
+            putExtra(AlarmScheduler.EXTRA_ALARM_TIME, currentTime)
+            putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
         }
-        runCatching { startActivity(ringIntent) }
-
-        return START_NOT_STICKY
-    }
-
-    private fun createChannel() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "অ্যালার্ম নোটিফিকেশন",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "অ্যালার্ম বাজলে নোটিফিকেশন ও কুইক স্নুজ বাটন দেখাবে"
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setSound(null, null) // Audio handled by STREAM_ALARM MediaPlayer
-            enableVibration(false)
-        }
-        nm.createNotificationChannel(channel)
-    }
-
-    private fun buildRingingNotification(
-        timeText: String,
-        label: String,
-        primarySnoozeMin: Int,
-        secondarySnoozeMin: Int,
-        ringDurationMin: Int
-    ): Notification {
-        val fullScreenIntent = Intent(this, AlarmRingActivity::class.java).apply {
-            putExtra(AlarmScheduler.EXTRA_ALARM_ID, currentAlarmId)
-            putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, label)
-            putExtra(AlarmScheduler.EXTRA_ALARM_TIME, timeText)
-            putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, primarySnoozeMin)
-            putExtra(AlarmScheduler.EXTRA_RING_DURATION, ringDurationMin)
-            putExtra(AlarmScheduler.EXTRA_VIBRATE, currentVibrate)
-        }
-        val fullScreenPi = PendingIntent.getActivity(
+        val fullScreenPending = PendingIntent.getActivity(
             this,
-            9001,
+            10,
             fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val dismissPi = PendingIntent.getBroadcast(
+        val dismissPending = PendingIntent.getService(
             this,
-            9002,
-            Intent(this, AlarmReceiver::class.java).apply {
-                action = AlarmScheduler.ACTION_DISMISS_ALARM
-                putExtra(AlarmScheduler.EXTRA_ALARM_ID, currentAlarmId)
+            11,
+            Intent(this, AlarmRingingService::class.java).apply { action = ACTION_DISMISS },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Single dynamic snooze button matching the user's selected interval!
+        val snoozePending = PendingIntent.getService(
+            this,
+            12,
+            Intent(this, AlarmRingingService::class.java).apply {
+                action = ACTION_SNOOZE
+                putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMinutes)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val primarySnoozePi = PendingIntent.getBroadcast(
-            this,
-            9003,
-            Intent(this, AlarmReceiver::class.java).apply {
-                action = AlarmScheduler.ACTION_SNOOZE_PRIMARY
-                putExtra(AlarmScheduler.EXTRA_ALARM_ID, currentAlarmId)
-                putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, label)
-                putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, primarySnoozeMin)
-                putExtra(AlarmScheduler.EXTRA_RING_DURATION, ringDurationMin)
-                putExtra(AlarmScheduler.EXTRA_VIBRATE, currentVibrate)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val contentText = buildString {
+            if (currentTime.isNotBlank()) append("$currentTime • ")
+            append("বাজবে ${AlarmFormatters.formatMinutesBn(currentRingDuration)}")
+        }
 
-        val secondarySnoozePi = PendingIntent.getBroadcast(
-            this,
-            9004,
-            Intent(this, AlarmReceiver::class.java).apply {
-                action = AlarmScheduler.ACTION_SNOOZE_SECONDARY
-                putExtra(AlarmScheduler.EXTRA_ALARM_ID, currentAlarmId)
-                putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, label)
-                putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, secondarySnoozeMin)
-                putExtra(AlarmScheduler.EXTRA_RING_DURATION, ringDurationMin)
-                putExtra(AlarmScheduler.EXTRA_VIBRATE, currentVibrate)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ALARM)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(if (timeText.isNotBlank()) "$timeText • $label" else label)
-            .setContentText("${AlarmFormatters.formatMinutesBn(ringDurationMin)} ধরে বাজবে • নিচে থেকে বন্ধ বা স্নুজ করুন")
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setContentTitle(currentLabel)
+            .setContentText(contentText)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
-            .setFullScreenIntent(fullScreenPi, true)
-            .addAction(0, "বন্ধ করুন", dismissPi)
-            .addAction(0, AlarmFormatters.formatSnoozeActionLabel(primarySnoozeMin), primarySnoozePi)
-
-        if (secondarySnoozeMin != primarySnoozeMin) {
-            builder.addAction(0, AlarmFormatters.formatSnoozeActionLabel(secondarySnoozeMin), secondarySnoozePi)
-        }
-        return builder.build()
+            .setAutoCancel(false)
+            .setFullScreenIntent(fullScreenPending, true)
+            .setContentIntent(fullScreenPending)
+            .addAction(0, "বন্ধ করুন", dismissPending)
+            .addAction(0, AlarmFormatters.formatSnoozeActionLabel(currentSnoozeMinutes), snoozePending)
+            .build()
     }
 
-    private fun startAlarmAudio(uriString: String, gradual: Boolean) {
+    private fun startAlarmAudio(toneUriStr: String, gradual: Boolean) {
         stopAudio()
-        val uri: Uri = if (uriString.isNotBlank()) {
-            Uri.parse(uriString)
-        } else {
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        }
-
-        val attrs = AudioAttributes.Builder()
+        val audioAttrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
+        val candidateUri = if (toneUriStr.isNotBlank()) Uri.parse(toneUriStr) else null
+        val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val player = MediaPlayer()
         runCatching {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(attrs)
-                setDataSource(this@AlarmRingingService, uri)
-                isLooping = true
-                prepare()
-                if (gradual) setVolume(0.15f, 0.15f) else setVolume(1f, 1f)
-                start()
+            player.setAudioAttributes(audioAttrs)
+            player.setDataSource(this, candidateUri ?: fallbackUri)
+            player.isLooping = true
+            player.prepare()
+        }.onFailure {
+            runCatching {
+                player.reset()
+                player.setAudioAttributes(audioAttrs)
+                player.setDataSource(this, fallbackUri)
+                player.isLooping = true
+                player.prepare()
             }
-            mediaPlayer = mp
-            if (gradual) {
-                volumeFadeJob?.cancel()
-                volumeFadeJob = serviceScope.launch {
-                    for (step in 2..10) {
-                        delay(1500L)
-                        val v = step / 10f
-                        runCatching { mediaPlayer?.setVolume(v, v) }
-                    }
+        }
+
+        mediaPlayer = player
+        if (gradual) {
+            player.setVolume(0.18f, 0.18f)
+            player.start()
+            volumeRampJob?.cancel()
+            volumeRampJob = serviceScope.launch {
+                val steps = 16
+                for (i in 1..steps) {
+                    delay(1200L)
+                    val v = 0.18f + (0.82f * i / steps)
+                    runCatching { mediaPlayer?.setVolume(v, v) }
                 }
+            }
+        } else {
+            runCatching {
+                player.setVolume(1f, 1f)
+                player.start()
             }
         }
     }
 
     private fun startVibration() {
-        vibrator = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                getSystemService(VibratorManager::class.java)?.defaultVibrator
-            } else {
-                @Suppress("DEPRECATION")
-                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            }
-        }.getOrNull()
-
-        val pattern = longArrayOf(0L, 450L, 350L, 450L, 900L)
-        runCatching {
-            vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+        val vib = vibrator ?: return
+        if (!vib.hasVibrator()) return
+        val pattern = longArrayOf(0, 500, 400, 500, 600)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+            @Suppress("DEPRECATION")
+            vib.vibrate(VibrationEffect.createWaveform(pattern, 0), attrs)
+        } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(pattern, 0)
         }
     }
 
-    private fun registerPowerButtonHandler(action: PowerButtonAction) {
-        if (action == PowerButtonAction.NONE) return
-        val rx = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                    val broadcastAction = if (action == PowerButtonAction.SNOOZE) {
-                        AlarmScheduler.ACTION_SNOOZE_PRIMARY
-                    } else {
-                        AlarmScheduler.ACTION_DISMISS_ALARM
-                    }
-                    sendBroadcast(
-                        Intent(this@AlarmRingingService, AlarmReceiver::class.java).apply {
-                            this.action = broadcastAction
-                            putExtra(AlarmScheduler.EXTRA_ALARM_ID, currentAlarmId)
-                            putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, currentLabel)
-                            putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, currentSnoozeMin)
-                            putExtra(AlarmScheduler.EXTRA_RING_DURATION, currentDurationMin)
-                            putExtra(AlarmScheduler.EXTRA_VIBRATE, currentVibrate)
-                        }
-                    )
-                }
-            }
+    private fun scheduleAutoStop() {
+        autoStopJob?.cancel()
+        autoStopJob = serviceScope.launch {
+            delay(currentRingDuration.coerceIn(1, 30) * 60_000L)
+            postMissedNotification()
+            stopRinging()
         }
-        screenOffReceiver = rx
-        registerReceiver(rx, IntentFilter(Intent.ACTION_SCREEN_OFF))
+    }
+
+    private fun postMissedNotification() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val notif = NotificationCompat.Builder(this, CHANNEL_MISSED)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("মিসড অ্যালার্ম")
+            .setContentText("$currentTime • $currentLabel")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(MISSED_BASE_ID + (currentAlarmId and 0xFF), notif)
+    }
+
+    private fun performSnooze(minutes: Int) {
+        AlarmScheduler.scheduleSnooze(
+            context = this,
+            alarmId = currentAlarmId,
+            label = currentLabel,
+            snoozeMinutes = minutes,
+            ringDurationMinutes = currentRingDuration,
+            vibrate = currentVibrate
+        )
+        stopRinging()
     }
 
     private fun stopAudio() {
-        volumeFadeJob?.cancel()
-        runCatching {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
+        volumeRampJob?.cancel()
+        volumeRampJob = null
+        mediaPlayer?.let { p ->
+            runCatching { if (p.isPlaying) p.stop() }
+            runCatching { p.release() }
         }
         mediaPlayer = null
     }
 
-    override fun onDestroy() {
+    private fun stopRinging() {
         autoStopJob?.cancel()
+        autoStopJob = null
         stopAudio()
         runCatching { vibrator?.cancel() }
-        screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (isScreenOffRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            isScreenOffRegistered = false
+        }
+        stopAudio()
+        runCatching { vibrator?.cancel() }
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun ensureChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val ringChannel = NotificationChannel(
+                CHANNEL_ALARM,
+                "গ্লাস অ্যালার্ম রিংগিং",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "অ্যালার্ম বাজার সময় হাই-প্রায়োরিটি নোটিফিকেশন"
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            val missedChannel = NotificationChannel(
+                CHANNEL_MISSED,
+                "মিসড অ্যালার্ম",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "অটো-স্টপ হওয়ার পর মিসড অ্যালার্ম সতর্কতা"
+            }
+            nm.createNotificationChannel(ringChannel)
+            nm.createNotificationChannel(missedChannel)
+        }
     }
 }

@@ -1,10 +1,17 @@
 package com.rahat.glassalarm.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -19,26 +26,47 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.rahat.glassalarm.data.AlarmTab
 import com.rahat.glassalarm.motion.AppleMotion
 import com.rahat.glassalarm.motion.LocalAppleHaptics
-import com.rahat.glassalarm.motion.applePressScale
 import com.rahat.glassalarm.optics.LayerBackdropState
 import com.rahat.glassalarm.optics.LocalAppleColors
 import com.rahat.glassalarm.optics.LocalAppleGlassConfig
 import com.rahat.glassalarm.optics.appleLiquidGlass
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * Accessible Apple-style spring toggle switch with a crisp custom SVG checkmark inside the thumb.
+ * Juicy iOS 26 spring toggle with elastic pill stretch while pressed, drag-to-toggle,
+ * and bouncing SVG checkmark scale-in.
  */
 @Composable
 fun AppleCheckToggle(
@@ -48,15 +76,41 @@ fun AppleCheckToggle(
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
+    var isPressed by remember { mutableStateOf(false) }
+
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.accent else if (colors.isLight) Color(0xFFE5E7EB) else Color(0xFF39393D),
-        animationSpec = AppleMotion.smooth<Color>(),
+        targetValue = if (checked) colors.accent else if (colors.isLight) Color(0xFFE3E8E5) else Color(0xFF39393D),
+        animationSpec = AppleMotion.cardGlow(),
         label = "toggleTrack"
     )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isPressed) 32.dp else 26.dp,
+        animationSpec = AppleMotion.togglePill(),
+        label = "thumbWidth"
+    )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 0.dp,
-        animationSpec = AppleMotion.snappy<Dp>(duration = 0.28f, bounce = 0.18f),
+        targetValue = when {
+            checked && isPressed -> 16.dp
+            checked -> 22.dp
+            else -> 0.dp
+        },
+        animationSpec = AppleMotion.togglePill(),
         label = "toggleThumb"
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0.35f,
+        animationSpec = AppleMotion.checkmarkPop(),
+        label = "checkScale"
+    )
+    val checkAlpha by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(120),
+        label = "checkAlpha"
+    )
+    val checkRotation by animateFloatAsState(
+        targetValue = if (checked) 0f else -28f,
+        animationSpec = AppleMotion.checkmarkPop(),
+        label = "checkRot"
     )
 
     Box(
@@ -64,38 +118,191 @@ fun AppleCheckToggle(
             .size(width = 54.dp, height = 32.dp)
             .clip(CircleShape)
             .background(trackColor)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                haptics.tick()
-                onCheckedChange(!checked)
+            .pointerInput(checked) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
+                    var flippedByDrag = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            isPressed = false
+                            if (!flippedByDrag) {
+                                haptics.tick()
+                                onCheckedChange(!checked)
+                            }
+                            break
+                        }
+                        val dx = change.position.x - down.position.x
+                        if (!flippedByDrag && abs(dx) > size.width * 0.28f) {
+                            val target = dx > 0f
+                            if (target != checked) {
+                                flippedByDrag = true
+                                haptics.tick()
+                                onCheckedChange(target)
+                            }
+                        }
+                    }
+                }
             }
             .padding(3.dp)
     ) {
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(26.dp)
-                .shadow(3.dp, CircleShape)
+                .width(thumbWidth)
+                .height(26.dp)
+                .shadow(4.dp, CircleShape, ambientColor = Color(0x28000000), spotColor = Color(0x18000000))
                 .clip(CircleShape)
                 .background(Color.White),
             contentAlignment = Alignment.Center
         ) {
-            if (checked) {
-                Icon(
-                    imageVector = GlassIcons.Check,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
+            Icon(
+                imageVector = GlassIcons.Check,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer {
+                        scaleX = checkScale
+                        scaleY = checkScale
+                        alpha = checkAlpha
+                        rotationZ = checkRotation
+                    }
+            )
         }
     }
 }
 
 /**
- * Floating Liquid Glass 3-tab bottom bar with spring sliding puck matching GlassChat aesthetic.
+ * Custom Emerald Glass Slider — ZERO Material 3 lavender/purple leakage!
+ * Smooth expanding white glass capsule thumb on drag + integer-step haptic ticks.
+ */
+@Composable
+fun GlassEmeraldSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppleColors.current
+    val haptics = LocalAppleHaptics.current
+    var isDragging by remember { mutableStateOf(false) }
+    var lastStep by remember { mutableIntStateOf(value.roundToInt()) }
+
+    val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.001f)
+    val rawFraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val displayFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = if (isDragging) spring(dampingRatio = 0.85f, stiffness = 1400f) else AppleMotion.sliderThumb(),
+        label = "sliderFrac"
+    )
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragging) 11.dp else 8.dp,
+        animationSpec = AppleMotion.sliderThumb(),
+        label = "sliderTrackH"
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isDragging) 28.dp else 22.dp,
+        animationSpec = AppleMotion.sliderThumb(),
+        label = "sliderThumbW"
+    )
+    val thumbHeight by animateDpAsState(
+        targetValue = if (isDragging) 24.dp else 22.dp,
+        animationSpec = AppleMotion.sliderThumb(),
+        label = "sliderThumbH"
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .pointerInput(valueRange) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    isDragging = true
+                    fun updateAt(x: Float) {
+                        val frac = (x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val mapped = valueRange.start + frac * span
+                        val step = mapped.roundToInt()
+                        if (step != lastStep) {
+                            lastStep = step
+                            haptics.tick()
+                        }
+                        onValueChange(mapped)
+                    }
+                    updateAt(down.position.x)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            isDragging = false
+                            break
+                        }
+                        change.consume()
+                        updateAt(change.position.x)
+                    }
+                }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val density = LocalDensity.current
+        val trackHeightPx = with(density) { trackHeight.toPx() }
+        val thumbWPx = with(density) { thumbWidth.toPx() }
+        val totalWPx = with(density) { maxWidth.toPx() }
+        val thumbCenterX = (displayFraction * (totalWPx - thumbWPx)).coerceIn(0f, (totalWPx - thumbWPx).coerceAtLeast(0f))
+
+        // Inactive + Active Emerald Gradient Track
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(CircleShape)
+                .background(colors.sliderInactiveTrack)
+                .drawBehind {
+                    val fillW = (size.width * displayFraction).coerceIn(0f, size.width)
+                    if (fillW > 1f) {
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                listOf(Color(0xFF059669), colors.accent)
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(fillW, size.height),
+                            cornerRadius = CornerRadius(trackHeightPx / 2f)
+                        )
+                    }
+                }
+        )
+
+        // Tactile White Glass Capsule Thumb
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(thumbCenterX.roundToInt(), 0) }
+                .size(width = thumbWidth, height = thumbHeight)
+                .shadow(
+                    elevation = if (isDragging) 10.dp else 5.dp,
+                    shape = CircleShape,
+                    ambientColor = colors.accent.copy(alpha = 0.25f),
+                    spotColor = Color(0x28000000)
+                )
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(
+                    width = if (isDragging) 1.6.dp else 1.1.dp,
+                    color = colors.accent.copy(alpha = if (isDragging) 0.85f else 0.35f),
+                    shape = CircleShape
+                )
+        )
+    }
+}
+
+/**
+ * Floating iOS 26 Liquid Glass Bottom Tab Bar with:
+ * - True draggable & tappable Liquid Glass active puck (awaitEachGesture + VelocityTracker)
+ * - Press-bulge inflation & velocity-coupled elastic squash/stretch
+ * - Rubber-band edge resistance + fling velocity projection handoff
+ * - Lifted translucent glass sheen & bright specular rim while dragging
  */
 @Composable
 fun FloatingGlassBottomBar(
@@ -107,71 +314,221 @@ fun FloatingGlassBottomBar(
     val colors = LocalAppleColors.current
     val glassConfig = LocalAppleGlassConfig.current
     val haptics = LocalAppleHaptics.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
     val tabs = AlarmTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val barHeight = 64.dp
+    val sidePad = 6.dp
+    val sidePadPx = with(density) { sidePad.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .height(58.dp)
-            .shadow(
-                elevation = 12.dp,
-                shape = CircleShape,
-                ambientColor = Color(0x1C000000),
-                spotColor = Color(0x14000000)
-            )
+            .padding(horizontal = 20.dp)
+            .height(barHeight)
             .appleLiquidGlass(
                 backdrop = backdrop,
                 config = glassConfig,
-                shape = CircleShape
+                cornerRadius = barHeight / 2f,
+                blurRadiusOverride = glassConfig.blurRadiusDp.dp.coerceAtLeast(16.dp),
+                shadowElevation = 16.dp
             )
-            .padding(horizontal = 6.dp)
     ) {
-        val tabWidth = maxWidth / tabs.size.toFloat()
-        val puckWidth = (tabWidth - 8.dp).coerceAtLeast(56.dp)
-        val targetOffset = tabWidth * selectedIndex + (tabWidth - puckWidth) / 2f
-        val puckOffset by animateDpAsState(
-            targetValue = targetOffset,
-            animationSpec = AppleMotion.snappy<Dp>(duration = 0.28f, bounce = 0.16f),
-            label = "alarmNavPuck"
-        )
+        val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val innerWidthPx = (totalWidthPx - sidePadPx * 2f).coerceAtLeast(1f)
+        val tabWidthPx = innerWidthPx / tabs.size.toFloat()
+        val puckWidthDp = with(density) { (tabWidthPx - 6.dp.toPx()).coerceAtLeast(52f).toDp() }
+        val maxOffsetPx = (tabs.lastIndex * tabWidthPx).coerceAtLeast(0f)
 
+        val puckOffsetPx = remember { Animatable(selectedIndex * tabWidthPx) }
+        val puckScaleX = remember { Animatable(1f) }
+        val puckScaleY = remember { Animatable(1f) }
+        var isDraggingOrPressed by remember { mutableStateOf(false) }
+        var lastHapticTab by remember { mutableIntStateOf(selectedIndex) }
+        var activeLift by remember { mutableFloatStateOf(0f) }
+
+        val liftProgress by animateFloatAsState(
+            targetValue = if (isDraggingOrPressed) 1f else 0f,
+            animationSpec = AppleMotion.puckDeform(),
+            label = "puckLift"
+        )
+        activeLift = liftProgress
+
+        LaunchedEffect(selectedIndex, tabWidthPx, isDraggingOrPressed) {
+            if (!isDraggingOrPressed) {
+                puckOffsetPx.animateTo(selectedIndex * tabWidthPx, AppleMotion.puckSnap())
+                lastHapticTab = selectedIndex
+            }
+        }
+
+        // Gesture Host: supports BOTH crisp tap AND continuous liquid drag with fling momentum
         Box(
             modifier = Modifier
-                .offset(x = puckOffset)
-                .align(Alignment.CenterStart)
-                .width(puckWidth)
-                .height(44.dp)
-                .clip(CircleShape)
-                .background(if (colors.isLight) colors.mintSurface else colors.puck)
-        )
+                .fillMaxSize()
+                .pointerInput(tabs.size, tabWidthPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
+                        isDraggingOrPressed = true
 
-        Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            tabs.forEach { tab ->
-                val active = tab == selectedTab
-                val tint = if (active) colors.accent else colors.secondary
-                val vector = when (tab) {
-                    AlarmTab.ALARMS -> GlassIcons.AlarmClock
-                    AlarmTab.SOUNDS -> GlassIcons.MusicTone
-                    AlarmTab.SETTINGS -> GlassIcons.SettingsGear
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .applePressScale(glassBulge = true, onClick = {
+                        scope.launch {
+                            puckScaleX.animateTo(1.08f, AppleMotion.puckDeform())
+                            puckScaleY.animateTo(1.16f, AppleMotion.puckDeform())
+                        }
+
+                        var isDragging = false
+                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                            change.consume()
+                            isDragging = true
+                            val next = (puckOffsetPx.value + over).coerceIn(-tabWidthPx * 0.18f, maxOffsetPx + tabWidthPx * 0.18f)
+                            scope.launch { puckOffsetPx.snapTo(next) }
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                        }
+
+                        if (dragStart != null && isDragging) {
+                            horizontalDrag(dragStart.id) { change ->
+                                val dx = change.positionChange().x
+                                change.consume()
+                                tracker.addPosition(change.uptimeMillis, change.position)
+
+                                val raw = puckOffsetPx.value + dx
+                                val next = when {
+                                    raw < 0f -> raw * 0.25f
+                                    raw > maxOffsetPx -> maxOffsetPx + (raw - maxOffsetPx) * 0.25f
+                                    else -> raw
+                                }
+                                val speedRatio = (abs(dx) / 36f).coerceIn(0f, 1f)
+                                scope.launch {
+                                    puckOffsetPx.snapTo(next)
+                                    puckScaleX.snapTo(1.10f + 0.16f * speedRatio)
+                                    puckScaleY.snapTo(1.16f - 0.14f * speedRatio)
+                                }
+
+                                val nearest = (next / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
+                                if (nearest != lastHapticTab) {
+                                    lastHapticTab = nearest
+                                    haptics.tick()
+                                }
+                            }
+
+                            val vx = tracker.calculateVelocity().x
+                            val projected = puckOffsetPx.value + vx * 0.11f
+                            val targetIdx = (projected / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
+                            lastHapticTab = targetIdx
+                            isDraggingOrPressed = false
+                            onSelectTab(tabs[targetIdx])
+                            scope.launch {
+                                puckOffsetPx.animateTo(
+                                    targetValue = targetIdx * tabWidthPx,
+                                    animationSpec = AppleMotion.puckSnap(),
+                                    initialVelocity = vx
+                                )
+                            }
+                        } else {
+                            val tappedIdx = ((down.position.x - sidePadPx) / tabWidthPx).toInt().coerceIn(0, tabs.lastIndex)
+                            lastHapticTab = tappedIdx
+                            isDraggingOrPressed = false
                             haptics.tick()
-                            onSelectTab(tab)
-                        }),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = vector,
-                        contentDescription = tab.labelBn,
-                        tint = tint,
-                        modifier = Modifier.size(23.dp)
+                            onSelectTab(tabs[tappedIdx])
+                            scope.launch {
+                                puckOffsetPx.animateTo(tappedIdx * tabWidthPx, AppleMotion.puckSnap())
+                            }
+                        }
+
+                        scope.launch {
+                            puckScaleX.animateTo(1f, AppleMotion.puckDeform())
+                            puckScaleY.animateTo(1f, AppleMotion.puckDeform())
+                        }
+                    }
+                }
+        ) {
+            // Draggable Liquid Glass Active Puck
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = sidePad + 3.dp)
+                    .graphicsLayer {
+                        translationX = puckOffsetPx.value
+                        scaleX = puckScaleX.value
+                        scaleY = puckScaleY.value
+                    }
+                    .width(puckWidthDp)
+                    .height(48.dp)
+                    .shadow(
+                        elevation = (2f + 10f * activeLift).dp,
+                        shape = CircleShape,
+                        ambientColor = colors.accent.copy(alpha = 0.16f + 0.14f * activeLift),
+                        spotColor = Color(0x1C000000)
                     )
+                    .clip(CircleShape)
+                    .drawBehind {
+                        // Resting: soft mint pill. Lifted/dragging: translucent glass lens with bright rim!
+                        val restFill = if (colors.isLight) colors.mintSurface else colors.puck
+                        val liftAlpha = 0.50f * activeLift
+                        drawRect(color = restFill.copy(alpha = (1f - liftAlpha).coerceIn(0.45f, 1f)))
+                        if (activeLift > 0.02f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.0f to Color.White.copy(alpha = 0.55f * activeLift),
+                                    0.5f to colors.accent.copy(alpha = 0.08f * activeLift),
+                                    1.0f to Color.White.copy(alpha = 0.30f * activeLift)
+                                )
+                            )
+                        }
+                        val rimStroke = 1.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.45f + 0.50f * activeLift),
+                                    colors.accent.copy(alpha = 0.14f + 0.24f * activeLift),
+                                    Color.White.copy(alpha = 0.35f + 0.45f * activeLift)
+                                )
+                            ),
+                            topLeft = Offset(rimStroke / 2f, rimStroke / 2f),
+                            size = Size(size.width - rimStroke, size.height - rimStroke),
+                            cornerRadius = CornerRadius(size.height / 2f),
+                            style = Stroke(width = rimStroke)
+                        )
+                    }
+            )
+
+            // Tab Icons Row
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = sidePad),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val distance = abs((puckOffsetPx.value / tabWidthPx) - idx).coerceIn(0f, 1f)
+                    val activeFactor = 1f - distance
+                    val tint = if (activeFactor > 0.5f) colors.accentTextOnTint else colors.secondary
+                    val iconScale = 1f + 0.10f * activeFactor
+                    val vector = when (tab) {
+                        AlarmTab.ALARMS -> GlassIcons.AlarmClock
+                        AlarmTab.SOUNDS -> GlassIcons.MusicTone
+                        AlarmTab.SETTINGS -> GlassIcons.SettingsGear
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = vector,
+                            contentDescription = tab.labelBn,
+                            tint = tint,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                        )
+                    }
                 }
             }
         }

@@ -49,7 +49,20 @@ fun <T> iosSpring(duration: Float = 0.42f, bounce: Float = 0.0f): SpringSpec<T> 
     return spring(dampingRatio = damping, stiffness = stiffness)
 }
 
+/**
+ * Verified physics presets tuned for iOS 26 tactile feel.
+ */
 object AppleMotion {
+    fun <T> tabSlide(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 380f)
+    fun <T> tabFadeScale(): SpringSpec<T> = spring(dampingRatio = 0.90f, stiffness = 420f)
+    fun <T> puckSnap(): SpringSpec<T> = spring(dampingRatio = 0.62f, stiffness = 460f)
+    fun <T> puckDeform(): SpringSpec<T> = spring(dampingRatio = 0.52f, stiffness = 650f)
+    fun <T> sliderThumb(): SpringSpec<T> = spring(dampingRatio = 0.58f, stiffness = 700f)
+    fun <T> togglePill(): SpringSpec<T> = spring(dampingRatio = 0.55f, stiffness = 620f)
+    fun <T> checkmarkPop(): SpringSpec<T> = spring(dampingRatio = 0.48f, stiffness = 520f)
+    fun <T> cardPress(): SpringSpec<T> = spring(dampingRatio = 0.50f, stiffness = 560f)
+    fun <T> cardGlow(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 340f)
+    fun <T> cardReorder(): SpringSpec<T> = spring(dampingRatio = 0.72f, stiffness = 360f)
     fun <T> smooth(duration: Float = 0.42f, bounce: Float = 0.0f): SpringSpec<T> = iosSpring(duration, bounce)
     fun <T> snappy(duration: Float = 0.30f, bounce: Float = 0.14f): SpringSpec<T> = iosSpring(duration, bounce)
     fun <T> bouncy(duration: Float = 0.40f, bounce: Float = 0.26f): SpringSpec<T> = iosSpring(duration, bounce)
@@ -57,7 +70,7 @@ object AppleMotion {
 }
 
 fun Modifier.applePressScale(
-    pressedScale: Float = 0.96f,
+    pressedScale: Float = 0.962f,
     glassBulge: Boolean = false,
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
@@ -86,7 +99,11 @@ fun Modifier.applePressScale(
 
     LaunchedEffect(isPressed, pressedScale, enabled) {
         val target = if (enabled && isPressed) pressedScale else 1f
-        val spec: SpringSpec<Float> = if (isPressed) AppleMotion.interactive() else if (glassBulge) AppleMotion.bouncy() else AppleMotion.snappy()
+        val spec: SpringSpec<Float> = when {
+            isPressed -> AppleMotion.interactive()
+            glassBulge -> AppleMotion.cardPress()
+            else -> AppleMotion.snappy()
+        }
         scale.animateTo(target, animationSpec = spec)
     }
 
@@ -131,7 +148,7 @@ fun AppleRubberBandContainer(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                visualOffset.animateTo(0f, animationSpec = AppleMotion.smooth())
+                visualOffset.animateTo(0f, animationSpec = AppleMotion.puckSnap())
                 return Velocity.Zero
             }
         }
@@ -164,7 +181,7 @@ class AppleHaptics(
 
     fun tick() {
         if (!enabled) return
-        if (tryPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.40f)) return
+        if (tryPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.42f)) return
         val c = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
         } else HapticFeedbackConstants.CLOCK_TICK

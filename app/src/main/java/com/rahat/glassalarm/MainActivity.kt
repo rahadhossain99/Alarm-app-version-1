@@ -3,27 +3,38 @@ package com.rahat.glassalarm
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.rahat.glassalarm.data.AlarmFormatters
 import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmStore
@@ -51,16 +63,19 @@ import com.rahat.glassalarm.data.AlarmTab
 import com.rahat.glassalarm.engine.AlarmReceiver
 import com.rahat.glassalarm.engine.AlarmScheduler
 import com.rahat.glassalarm.engine.TonePreviewPlayer
+import com.rahat.glassalarm.motion.AppleMotion
 import com.rahat.glassalarm.motion.LocalAppleHaptics
 import com.rahat.glassalarm.motion.applePressScale
 import com.rahat.glassalarm.motion.rememberAppleHaptics
 import com.rahat.glassalarm.optics.AppleGlassConfig
 import com.rahat.glassalarm.optics.BottomFadeBlur
 import com.rahat.glassalarm.optics.GlassAlarmTheme
+import com.rahat.glassalarm.optics.GlassHeaderMetrics
 import com.rahat.glassalarm.optics.LocalAppleColors
 import com.rahat.glassalarm.optics.TopFadeBlur
 import com.rahat.glassalarm.optics.appleLiquidGlass
 import com.rahat.glassalarm.optics.recordBackdrop
+import com.rahat.glassalarm.optics.rememberGlassTopBarInsets
 import com.rahat.glassalarm.optics.rememberLayerBackdropState
 import com.rahat.glassalarm.ui.AddEditAlarmSheet
 import com.rahat.glassalarm.ui.AlarmsListTab
@@ -68,6 +83,7 @@ import com.rahat.glassalarm.ui.FloatingGlassBottomBar
 import com.rahat.glassalarm.ui.GlassIcons
 import com.rahat.glassalarm.ui.SettingsTab
 import com.rahat.glassalarm.ui.SoundsTab
+import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
 
@@ -76,17 +92,17 @@ class MainActivity : ComponentActivity() {
     ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS
+                this, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+            if (!granted) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
         setContent {
@@ -102,6 +118,24 @@ class MainActivity : ComponentActivity() {
             var showEditor by remember { mutableStateOf(false) }
             var editingAlarm by remember { mutableStateOf<AlarmItem?>(null) }
 
+            // Dynamically sync status & navigation bar icon polarity with in-app darkTheme!
+            DisposableEffect(settings.darkTheme) {
+                val style = if (settings.darkTheme) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !settings.darkTheme
+                    isAppearanceLightNavigationBars = !settings.darkTheme
+                }
+                onDispose {}
+            }
+
             DisposableEffect(Unit) {
                 onDispose { TonePreviewPlayer.stop() }
             }
@@ -110,156 +144,216 @@ class MainActivity : ComponentActivity() {
                 val colors = LocalAppleColors.current
                 val haptics = rememberAppleHaptics(enabled = settings.hapticsEnabled)
                 val backdrop = rememberLayerBackdropState()
+                val topInsets = rememberGlassTopBarInsets()
+                val currentSurface = if (selectedTab == AlarmTab.SETTINGS) colors.settingsBackdrop else colors.background
 
                 CompositionLocalProvider(LocalAppleHaptics provides haptics) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(colors.background)
-                    ) {
-                        // Recorded Content Layer
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .recordBackdrop(backdrop)
-                        ) {
-                            when (selectedTab) {
-                                AlarmTab.ALARMS -> AlarmsListTab(
-                                    alarms = alarms,
-                                    settings = settings,
-                                    canScheduleExact = AlarmScheduler.canScheduleExact(context),
-                                    onRequestExactPermission = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            runCatching {
-                                                startActivity(
-                                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                                        data = Uri.parse("package:$packageName")
-                                                    }
-                                                )
+                    Box(modifier = Modifier.fillMaxSize().background(currentSurface)) {
+                        // Recorded Content Layer with Directional Spring Tab Transitions!
+                        Box(modifier = Modifier.fillMaxSize().recordBackdrop(backdrop)) {
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                    val enter = slideInHorizontally(
+                                        animationSpec = AppleMotion.tabSlide(),
+                                        initialOffsetX = { w -> (w * 0.28f * dir).toInt() }
+                                    ) + fadeIn(tween(180)) + scaleIn(
+                                        initialScale = 0.96f,
+                                        animationSpec = AppleMotion.tabFadeScale()
+                                    )
+                                    val exit = slideOutHorizontally(
+                                        animationSpec = AppleMotion.tabSlide(),
+                                        targetOffsetX = { w -> (-w * 0.18f * dir).toInt() }
+                                    ) + fadeOut(tween(110)) + scaleOut(
+                                        targetScale = 0.98f,
+                                        animationSpec = AppleMotion.tabFadeScale()
+                                    )
+                                    (enter togetherWith exit).using(SizeTransform(clip = false))
+                                },
+                                label = "tab_transition"
+                            ) { tab ->
+                                when (tab) {
+                                    AlarmTab.ALARMS -> AlarmsListTab(
+                                        alarms = alarms,
+                                        settings = settings,
+                                        topInsets = topInsets,
+                                        canScheduleExact = AlarmScheduler.canScheduleExact(context),
+                                        onRequestExactPermission = {
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                runCatching {
+                                                    startActivity(
+                                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                            data = Uri.parse("package:$packageName")
+                                                        }
+                                                    )
+                                                }
                                             }
-                                        }
-                                    },
-                                    onToggleAlarm = { item, enabled ->
-                                        val idx = alarms.indexOfFirst { it.id == item.id }
-                                        if (idx >= 0) {
-                                            val updated = item.copy(enabled = enabled)
-                                            alarms[idx] = updated
+                                        },
+                                        onToggleAlarm = { item, enabled ->
+                                            val idx = alarms.indexOfFirst { it.id == item.id }
+                                            if (idx >= 0) {
+                                                val updated = item.copy(enabled = enabled)
+                                                alarms[idx] = updated
+                                                AlarmStore.saveAlarms(context, alarms)
+                                                if (enabled) AlarmScheduler.scheduleAlarm(context, updated)
+                                                else AlarmScheduler.cancelAlarm(context, updated.id)
+                                            }
+                                        },
+                                        onEditAlarm = { item ->
+                                            editingAlarm = item
+                                            showEditor = true
+                                        },
+                                        onDeleteAlarm = { target ->
+                                            AlarmScheduler.cancelAlarm(context, target.id)
+                                            alarms.removeAll { it.id == target.id }
                                             AlarmStore.saveAlarms(context, alarms)
-                                            if (enabled) AlarmScheduler.scheduleAlarm(context, updated)
-                                            else AlarmScheduler.cancelAlarm(context, updated.id)
+                                        },
+                                        onTestRingNow = { item ->
+                                            val (t, p) = AlarmFormatters.formatTime12h(item.hour24, item.minute)
+                                            val snooze = item.customSnoozeMinutes ?: settings.primarySnoozeMinutes
+                                            val dur = item.customRingDurationMinutes ?: settings.ringDurationMinutes
+                                            sendBroadcast(
+                                                Intent(context, AlarmReceiver::class.java).apply {
+                                                    action = AlarmScheduler.ACTION_TRIGGER_ALARM
+                                                    putExtra(AlarmScheduler.EXTRA_ALARM_ID, item.id)
+                                                    putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, item.label)
+                                                    putExtra(AlarmScheduler.EXTRA_ALARM_TIME, "$t $p")
+                                                    putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, snooze)
+                                                    putExtra(AlarmScheduler.EXTRA_RING_DURATION, dur)
+                                                    putExtra(AlarmScheduler.EXTRA_VIBRATE, item.vibrate)
+                                                }
+                                            )
+                                        },
+                                        onQuickAddPreset = { h24, m, label ->
+                                            val newId = (alarms.maxOfOrNull { it.id } ?: 100) + 1
+                                            val created = AlarmItem(
+                                                id = newId,
+                                                hour24 = h24,
+                                                minute = m,
+                                                label = label,
+                                                enabled = true,
+                                                repeatDays = setOf(
+                                                    Calendar.SATURDAY, Calendar.SUNDAY, Calendar.MONDAY,
+                                                    Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY
+                                                )
+                                            )
+                                            alarms.add(0, created)
+                                            AlarmStore.saveAlarms(context, alarms)
+                                            AlarmScheduler.scheduleAlarm(context, created)
                                         }
-                                    },
-                                    onEditAlarm = { item ->
-                                        editingAlarm = item
-                                        showEditor = true
-                                    },
-                                    onTestRingNow = { item ->
-                                        val (t, p) = AlarmFormatters.formatTime12h(item.hour24, item.minute)
-                                        val snooze = item.customSnoozeMinutes ?: settings.primarySnoozeMinutes
-                                        val dur = item.customRingDurationMinutes ?: settings.ringDurationMinutes
-                                        sendBroadcast(
-                                            Intent(context, AlarmReceiver::class.java).apply {
-                                                action = AlarmScheduler.ACTION_TRIGGER_ALARM
-                                                putExtra(AlarmScheduler.EXTRA_ALARM_ID, item.id)
-                                                putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, item.label)
-                                                putExtra(AlarmScheduler.EXTRA_ALARM_TIME, "$t $p")
-                                                putExtra(AlarmScheduler.EXTRA_SNOOZE_MINUTES, snooze)
-                                                putExtra(AlarmScheduler.EXTRA_RING_DURATION, dur)
-                                                putExtra(AlarmScheduler.EXTRA_VIBRATE, item.vibrate)
-                                            }
-                                        )
-                                    }
-                                )
+                                    )
 
-                                AlarmTab.SOUNDS -> SoundsTab(
-                                    tones = tones,
-                                    selectedUri = settings.selectedRingtoneUri,
-                                    playingUri = playingUri,
-                                    onSelectAndTogglePlay = { tone ->
-                                        val newSettings = settings.copy(
-                                            selectedRingtoneUri = tone.uriString,
-                                            selectedRingtoneTitle = tone.title
-                                        )
-                                        settings = newSettings
-                                        AlarmStore.saveSettings(context, newSettings)
-
-                                        if (playingUri == tone.uriString) {
-                                            TonePreviewPlayer.stop()
-                                            playingUri = null
-                                        } else {
-                                            playingUri = tone.uriString
-                                            TonePreviewPlayer.playPreview(context, tone.uriString) {
+                                    AlarmTab.SOUNDS -> SoundsTab(
+                                        tones = tones,
+                                        selectedUri = settings.selectedRingtoneUri,
+                                        playingUri = playingUri,
+                                        topInsets = topInsets,
+                                        onSelectAndTogglePlay = { tone ->
+                                            val newSettings = settings.copy(
+                                                selectedRingtoneUri = tone.uriString,
+                                                selectedRingtoneTitle = tone.title
+                                            )
+                                            settings = newSettings
+                                            AlarmStore.saveSettings(context, newSettings)
+                                            if (playingUri == tone.uriString) {
+                                                TonePreviewPlayer.stop()
                                                 playingUri = null
+                                            } else {
+                                                playingUri = tone.uriString
+                                                TonePreviewPlayer.playPreview(context, tone.uriString) { playingUri = null }
                                             }
                                         }
-                                    }
-                                )
+                                    )
 
-                                AlarmTab.SETTINGS -> SettingsTab(
-                                    settings = settings,
-                                    glassConfig = glassConfig,
-                                    onSettingsChange = { updated ->
-                                        settings = updated
-                                        AlarmStore.saveSettings(context, updated)
-                                    },
-                                    onGlassConfigChange = { glassConfig = it }
-                                )
+                                    AlarmTab.SETTINGS -> SettingsTab(
+                                        settings = settings,
+                                        glassConfig = glassConfig,
+                                        topInsets = topInsets,
+                                        onSettingsChange = { updated ->
+                                            settings = updated
+                                            AlarmStore.saveSettings(context, updated)
+                                        },
+                                        onGlassConfigChange = { glassConfig = it }
+                                    )
+                                }
                             }
                         }
 
-                        // Real hardware progressive top & bottom scroll-edge blur
+                        // Real hardware progressive TopFadeBlur + subtle calibrated BottomFadeBlur
                         TopFadeBlur(
                             backdrop = backdrop,
-                            modifier = Modifier.align(Alignment.TopCenter),
-                            height = 94.dp,
-                            surfaceColor = colors.background,
-                            config = glassConfig
+                            topInsets = topInsets,
+                            surfaceColor = currentSurface,
+                            isDark = settings.darkTheme,
+                            config = glassConfig,
+                            modifier = Modifier.align(Alignment.TopCenter)
                         )
                         BottomFadeBlur(
-                            backdrop = backdrop,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                            height = 128.dp,
-                            surfaceColor = colors.background,
-                            config = glassConfig
+                            surfaceColor = currentSurface,
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         )
 
-                        // Floating Top Liquid Glass Header Pill
+                        // Contextual Single-Row Top Header Pill (zero overlap!)
+                        val (headerIcon, headerTitle) = when (selectedTab) {
+                            AlarmTab.ALARMS -> GlassIcons.Bell to "গ্লাস অ্যালার্ম"
+                            AlarmTab.SOUNDS -> GlassIcons.MusicTone to "সাউন্ড"
+                            AlarmTab.SETTINGS -> GlassIcons.SettingsGear to "সেটিংস"
+                        }
+
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                                .padding(
+                                    top = topInsets.statusBarTop + GlassHeaderMetrics.HeaderTopGap,
+                                    start = GlassHeaderMetrics.HorizontalMargin,
+                                    end = GlassHeaderMetrics.HorizontalMargin
+                                )
+                                .height(GlassHeaderMetrics.PillHeight),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .height(46.dp)
-                                    .shadow(8.dp, CircleShape, ambientColor = Color(0x18000000), spotColor = Color(0x10000000))
-                                    .appleLiquidGlass(backdrop = backdrop, config = glassConfig, shape = CircleShape)
+                                    .height(GlassHeaderMetrics.PillHeight)
+                                    .appleLiquidGlass(
+                                        backdrop = backdrop,
+                                        config = glassConfig,
+                                        cornerRadius = 23.dp,
+                                        blurRadiusOverride = 12.dp,
+                                        shadowElevation = 8.dp,
+                                        sheenMultiplier = 0.92f
+                                    )
                                     .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(GlassIcons.Bell, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
-                                Text(
-                                    text = "গ্লাস অ্যালার্ম",
-                                    color = colors.ink,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Icon(headerIcon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                AnimatedContent(targetState = headerTitle, label = "headerTitle") { title ->
+                                    Text(
+                                        text = title,
+                                        color = colors.ink,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
                             }
 
-                            if (selectedTab == AlarmTab.ALARMS) {
+                            AnimatedVisibility(
+                                visible = selectedTab == AlarmTab.ALARMS,
+                                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.90f, animationSpec = AppleMotion.cardPress()),
+                                exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.90f)
+                            ) {
                                 Row(
                                     modifier = Modifier
-                                        .height(46.dp)
+                                        .height(GlassHeaderMetrics.PillHeight)
                                         .shadow(
                                             elevation = 10.dp,
                                             shape = CircleShape,
-                                            ambientColor = colors.accent.copy(alpha = 0.28f),
-                                            spotColor = colors.accent.copy(alpha = 0.34f)
+                                            ambientColor = colors.accent.copy(alpha = 0.30f),
+                                            spotColor = colors.accent.copy(alpha = 0.36f)
                                         )
                                         .clip(CircleShape)
                                         .background(colors.accent)
@@ -272,13 +366,13 @@ class MainActivity : ComponentActivity() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = Color.White, modifier = Modifier.size(19.dp))
+                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = Color.White, modifier = Modifier.size(18.dp))
                                     Text("নতুন", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
 
-                        // Floating Bottom Liquid Glass Tab Bar
+                        // Floating Draggable Liquid Glass Bottom Tab Bar
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)

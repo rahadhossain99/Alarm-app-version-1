@@ -1,12 +1,29 @@
 package com.rahat.glassalarm.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,19 +35,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,154 +65,360 @@ import com.rahat.glassalarm.data.AlarmItem
 import com.rahat.glassalarm.data.AlarmSettings
 import com.rahat.glassalarm.data.PowerButtonAction
 import com.rahat.glassalarm.data.ToneOption
+import com.rahat.glassalarm.motion.AppleMotion
 import com.rahat.glassalarm.motion.AppleRubberBandContainer
 import com.rahat.glassalarm.motion.LocalAppleHaptics
 import com.rahat.glassalarm.motion.applePressScale
 import com.rahat.glassalarm.optics.AppleGlassConfig
-import com.rahat.glassalarm.optics.AppleSeparatorThickness
-import com.rahat.glassalarm.optics.GlassStyle
+import com.rahat.glassalarm.optics.GlassHeaderMetrics
+import com.rahat.glassalarm.optics.GlassStylePreset
 import com.rahat.glassalarm.optics.LocalAppleColors
+import com.rahat.glassalarm.optics.TopBarInsets
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AlarmsListTab(
     alarms: List<AlarmItem>,
     settings: AlarmSettings,
+    topInsets: TopBarInsets,
     canScheduleExact: Boolean,
     onRequestExactPermission: () -> Unit,
     onToggleAlarm: (AlarmItem, Boolean) -> Unit,
     onEditAlarm: (AlarmItem) -> Unit,
-    onTestRingNow: (AlarmItem) -> Unit
+    onDeleteAlarm: (AlarmItem) -> Unit,
+    onTestRingNow: (AlarmItem) -> Unit,
+    onQuickAddPreset: (hour24: Int, minute: Int, label: String) -> Unit
 ) {
     val colors = LocalAppleColors.current
-    val nextAlarm = alarms.filter { it.enabled }.minByOrNull { AlarmFormatters.nextTriggerMillis(it) }
+    val nextEnabled = alarms
+        .filter { it.enabled }
+        .minByOrNull { AlarmFormatters.nextTriggerMillis(it) }
+    val countdownText = nextEnabled?.let { AlarmFormatters.formatTimeUntilBn(AlarmFormatters.nextTriggerMillis(it)) }
+        ?: "কোনো অ্যালার্ম চালু নেই"
 
-    AppleRubberBandContainer(modifier = Modifier.fillMaxSize()) {
+    AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.background)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 108.dp, bottom = 180.dp, start = 18.dp, end = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(
+                start = GlassHeaderMetrics.HorizontalMargin,
+                end = GlassHeaderMetrics.HorizontalMargin,
+                top = topInsets.contentTopPadding,
+                bottom = topInsets.bottomNavPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                    Text(
-                        text = if (nextAlarm != null) {
-                            AlarmFormatters.formatTimeUntilBn(AlarmFormatters.nextTriggerMillis(nextAlarm))
-                        } else {
-                            "সব অ্যালার্ম বন্ধ আছে"
+            // Animated Countdown Header + Summary Chips
+            item(key = "countdown_header") {
+                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                    AnimatedContent(
+                        targetState = countdownText,
+                        transitionSpec = {
+                            (slideInVertically(AppleMotion.tabSlide()) { 18 } + fadeIn(tween(180))) togetherWith
+                                (slideOutVertically(AppleMotion.tabSlide()) { -18 } + fadeOut(tween(110)))
                         },
-                        color = colors.ink,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusChip(
-                            text = "বাজবে: ${AlarmFormatters.formatMinutesBn(settings.ringDurationMinutes)}",
-                            bg = colors.mintSurface,
-                            fg = colors.ink
-                        )
-                        StatusChip(
-                            text = "নোটিফিকেশন: ${AlarmFormatters.formatSnoozeActionLabel(settings.primarySnoozeMinutes)}",
-                            bg = colors.puck,
-                            fg = colors.ink
+                        label = "countdownAnim"
+                    ) { text ->
+                        Text(
+                            text = text,
+                            style = TextStyle(
+                                color = colors.ink,
+                                fontSize = 23.sp,
+                                lineHeight = 31.sp,
+                                fontWeight = FontWeight.Bold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            )
                         )
                     }
-                    if (!canScheduleExact) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(colors.destructive.copy(alpha = 0.09f))
-                                .clickable(onClick = onRequestExactPermission)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = "সঠিক সময়ে অ্যালার্ম বাজাতে Exact Alarm অনুমতি চালু করুন →",
-                                color = colors.destructive,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        modifier = Modifier.animateContentSize(AppleMotion.cardGlow()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SummaryChip("বাজবে: ${AlarmFormatters.formatMinutesBn(settings.ringDurationMinutes)}", highlighted = true)
+                        SummaryChip("নোটিফিকেশন: ${AlarmFormatters.formatSnoozeActionLabel(settings.primarySnoozeMinutes)}", highlighted = false)
                     }
                 }
             }
 
+            if (!canScheduleExact) {
+                item(key = "exact_perm_banner") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.mintSurface)
+                            .border(1.dp, colors.borderActive, RoundedCornerShape(20.dp))
+                            .applePressScale(onClick = onRequestExactPermission)
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "নির্ভুল সময়ে অ্যালার্ম বাজাতে অনুমতি চালু করুন",
+                            color = colors.accentTextOnTint,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("অনুমতি দিন", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Alarm Cards with animateItem() placement springs & swipe-to-delete!
             items(alarms, key = { it.id }) { alarm ->
-                AlarmRowCard(
+                SwipeableAlarmCard(
                     alarm = alarm,
-                    defaultSnooze = settings.primarySnoozeMinutes,
-                    defaultDuration = settings.ringDurationMinutes,
+                    settings = settings,
                     onToggle = { onToggleAlarm(alarm, it) },
                     onClick = { onEditAlarm(alarm) },
-                    onTestClick = { onTestRingNow(alarm) }
+                    onDelete = { onDeleteAlarm(alarm) },
+                    onTest = { onTestRingNow(alarm) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(220),
+                        placementSpec = AppleMotion.cardReorder(),
+                        fadeOutSpec = tween(140)
+                    )
                 )
+            }
+
+            // Balanced quick-add presets when list has 0 or 1 alarm so screen never feels empty!
+            if (alarms.size <= 1) {
+                item(key = "quick_add_presets") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(if (colors.isLight) Color(0xFFF7FAF8) else colors.surface)
+                            .border(0.75.dp, colors.border, RoundedCornerShape(22.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "দ্রুত অ্যালার্ম যোগ করুন",
+                            color = colors.ink,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PresetPill("ফজর • ০৫:১৫") { onQuickAddPreset(5, 15, "ফজরের নামাজ") }
+                            PresetPill("ব্যায়াম • ০৬:৩০") { onQuickAddPreset(6, 30, "সকালের ব্যায়াম") }
+                            PresetPill("পাওয়ার ন্যাপ • ১৫:০০") { onQuickAddPreset(15, 0, "পাওয়ার ন্যাপ") }
+                        }
+                        Text(
+                            "টিপস: যেকোনো অ্যালার্ম বাম দিকে টেনে সহজেই মুছতে পারবেন।",
+                            color = colors.secondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AlarmRowCard(
+private fun PresetPill(label: String, onClick: () -> Unit) {
+    val colors = LocalAppleColors.current
+    val haptics = LocalAppleHaptics.current
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(colors.mintSurface)
+            .border(0.8.dp, colors.borderActive, CircleShape)
+            .applePressScale(glassBulge = true, onClick = {
+                haptics.tick()
+                onClick()
+            })
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(GlassIcons.Plus, contentDescription = null, tint = colors.accentTextOnTint, modifier = Modifier.size(14.dp))
+        Text(
+            text = label,
+            style = TextStyle(
+                color = colors.accentTextOnTint,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            )
+        )
+    }
+}
+
+@Composable
+private fun SummaryChip(text: String, highlighted: Boolean) {
+    val colors = LocalAppleColors.current
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (highlighted) colors.mintSurface else colors.chipNeutral)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = text,
+            style = TextStyle(
+                color = if (highlighted) colors.accentTextOnTint else colors.ink,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            )
+        )
+    }
+}
+
+@Composable
+private fun SwipeableAlarmCard(
     alarm: AlarmItem,
-    defaultSnooze: Int,
-    defaultDuration: Int,
+    settings: AlarmSettings,
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit,
-    onTestClick: () -> Unit
+    onDelete: () -> Unit,
+    onTest: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
-    val (timeText, period) = AlarmFormatters.formatTime12h(alarm.hour24, alarm.minute)
-    val snoozeMin = alarm.customSnoozeMinutes ?: defaultSnooze
-    val durationMin = alarm.customRingDurationMinutes ?: defaultDuration
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val maxRevealPx = with(density) { 78.dp.toPx() }
+    val offsetX = remember { Animatable(0f) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (alarm.enabled) colors.mintSurface.copy(alpha = 0.72f) else colors.surfaceSubtle)
-            .border(
-                width = 0.75.dp,
-                color = if (alarm.enabled) colors.accent.copy(alpha = 0.25f) else colors.separator,
-                shape = RoundedCornerShape(24.dp)
-            )
-            .applePressScale(pressedScale = 0.985f, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    text = timeText,
-                    color = if (alarm.enabled) colors.ink else colors.secondary,
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Light,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = period,
-                    color = if (alarm.enabled) colors.accent else colors.secondary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 7.dp)
-                )
+    val (timeText, period) = AlarmFormatters.formatTime12h(alarm.hour24, alarm.minute)
+    val effectiveSnooze = alarm.customSnoozeMinutes ?: settings.primarySnoozeMinutes
+    val effectiveDur = alarm.customRingDurationMinutes ?: settings.ringDurationMinutes
+
+    val borderColor by animateColorAsState(
+        targetValue = if (alarm.enabled) colors.borderActive else colors.border,
+        animationSpec = AppleMotion.cardGlow(),
+        label = "cardBorder"
+    )
+    val cardElevation by animateDpAsState(
+        targetValue = if (alarm.enabled && colors.isLight) 6.dp else 1.dp,
+        animationSpec = AppleMotion.cardGlow(),
+        label = "cardElev"
+    )
+    val timeAlpha by animateFloatAsState(
+        targetValue = if (alarm.enabled) 1f else 0.48f,
+        animationSpec = AppleMotion.cardGlow(),
+        label = "timeAlpha"
+    )
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        // Revealed Delete Action Pill on left swipe
+        val revealProgress = (-offsetX.value / maxRevealPx).coerceIn(0f, 1f)
+        if (revealProgress > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 6.dp)
+                    .graphicsLayer {
+                        scaleX = 0.65f + 0.35f * revealProgress
+                        scaleY = 0.65f + 0.35f * revealProgress
+                        alpha = revealProgress
+                    }
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(colors.danger)
+                    .applePressScale(onClick = {
+                        haptics.impactMedium()
+                        onDelete()
+                    }),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(GlassIcons.Trash, contentDescription = "মুছুন", tint = Color.White, modifier = Modifier.size(22.dp))
             }
-            AppleCheckToggle(checked = alarm.enabled, onCheckedChange = onToggle)
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        // Foreground Alarm Card
+        val cardBrush = if (alarm.enabled) {
+            Brush.verticalGradient(listOf(colors.cardActiveTop, colors.cardActiveBottom))
+        } else {
+            Brush.verticalGradient(listOf(colors.surface, colors.surface))
+        }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = offsetX.value }
+                .shadow(
+                    elevation = cardElevation,
+                    shape = RoundedCornerShape(22.dp),
+                    ambientColor = if (alarm.enabled) colors.accent.copy(alpha = 0.14f) else Color(0x0E000000),
+                    spotColor = Color(0x0A000000)
+                )
+                .clip(RoundedCornerShape(22.dp))
+                .background(cardBrush)
+                .border(if (alarm.enabled) 1.dp else 0.75.dp, borderColor, RoundedCornerShape(22.dp))
+                .pointerInput(alarm.id) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                            if (over < 0f || offsetX.value < 0f) {
+                                change.consume()
+                                scope.launch {
+                                    offsetX.snapTo((offsetX.value + over).coerceIn(-maxRevealPx * 1.15f, 0f))
+                                }
+                            }
+                        }
+                        if (dragStart != null) {
+                            horizontalDrag(dragStart.id) { change ->
+                                val dx = change.positionChange().x
+                                change.consume()
+                                scope.launch {
+                                    offsetX.snapTo((offsetX.value + dx).coerceIn(-maxRevealPx * 1.15f, 0f))
+                                }
+                            }
+                            val shouldOpen = offsetX.value < -maxRevealPx * 0.45f
+                            scope.launch {
+                                offsetX.animateTo(
+                                    if (shouldOpen) -maxRevealPx else 0f,
+                                    AppleMotion.puckSnap()
+                                )
+                            }
+                        }
+                    }
+                }
+                .applePressScale(pressedScale = 0.975f, glassBulge = true, onClick = {
+                    if (abs(offsetX.value) > 4f) {
+                        scope.launch { offsetX.animateTo(0f, AppleMotion.puckSnap()) }
+                    } else onClick()
+                })
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = timeText,
+                        style = TextStyle(
+                            color = colors.ink.copy(alpha = timeAlpha),
+                            fontSize = 36.sp,
+                            lineHeight = 40.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                            fontFeatureSettings = "tnum"
+                        )
+                    )
+                    Text(
+                        text = period,
+                        color = if (alarm.enabled) colors.accentTextOnTint else colors.secondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 5.dp)
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = alarm.label,
                     color = colors.ink,
@@ -197,40 +427,72 @@ private fun AlarmRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "বাজবে ${AlarmFormatters.formatMinutesBn(durationMin)} • স্নুজ ${AlarmFormatters.formatMinutesBn(snoozeMin)}",
-                    color = colors.secondary,
-                    fontSize = 12.sp
-                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (alarm.enabled) colors.mintSurface else colors.chipNeutral)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = AlarmFormatters.formatRepeatDaysBn(alarm.repeatDays),
+                            style = TextStyle(
+                                color = if (alarm.enabled) colors.accentTextOnTint else colors.secondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            )
+                        )
+                    }
+                    Text(
+                        text = "বাজবে ${AlarmFormatters.formatMinutesBn(effectiveDur)} • স্নুজ ${AlarmFormatters.formatSnoozeShortBn(effectiveSnooze)}",
+                        color = colors.secondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.surface)
-                    .border(0.6.dp, colors.separator, CircleShape)
-                    .applePressScale(onClick = {
-                        haptics.impactMedium()
-                        onTestClick()
-                    })
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("টেস্ট", color = colors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AppleCheckToggle(checked = alarm.enabled, onCheckedChange = onToggle)
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(if (alarm.enabled) colors.surface else colors.chipNeutral)
+                        .border(0.8.dp, if (alarm.enabled) colors.borderActive else colors.border, CircleShape)
+                        .applePressScale(glassBulge = true, onClick = {
+                            haptics.impactMedium()
+                            onTest()
+                        })
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        GlassIcons.Play,
+                        contentDescription = null,
+                        tint = if (alarm.enabled) colors.accentTextOnTint else colors.ink,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        "টেস্ট",
+                        style = TextStyle(
+                            color = if (alarm.enabled) colors.accentTextOnTint else colors.ink,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun StatusChip(text: String, bg: Color, fg: Color) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(text = text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -239,86 +501,70 @@ fun SoundsTab(
     tones: List<ToneOption>,
     selectedUri: String,
     playingUri: String?,
+    topInsets: TopBarInsets,
     onSelectAndTogglePlay: (ToneOption) -> Unit
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
 
-    AppleRubberBandContainer(modifier = Modifier.fillMaxSize()) {
+    AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.background)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 108.dp, bottom = 148.dp, start = 18.dp, end = 18.dp),
+            contentPadding = PaddingValues(
+                start = GlassHeaderMetrics.HorizontalMargin,
+                end = GlassHeaderMetrics.HorizontalMargin,
+                top = topInsets.contentTopPadding,
+                bottom = topInsets.bottomNavPadding
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                Text(
-                    text = "অ্যালার্ম সাউন্ড (Alarm Stream)",
-                    color = colors.ink,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                Text(
-                    text = "যেকোনো টোনে ট্যাপ করলেই সিলেক্ট ও প্রিভিউ চালু হবে; ভলিউম বাটন সরাসরি অ্যালার্ম ভলিউম নিয়ন্ত্রণ করবে।",
-                    color = colors.secondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+            item(key = "sound_intro") {
+                Column(modifier = Modifier.padding(bottom = 4.dp)) {
+                    Text("অ্যালার্ম সাউন্ড", color = colors.ink, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "যেকোনো টোনে ট্যাপ করলেই সিলেক্ট হবে এবং অ্যালার্ম ভলিউমে (STREAM_ALARM) বাজবে।",
+                        color = colors.secondary,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    )
+                }
             }
-
-            items(tones, key = { it.uriString + it.title }) { tone ->
-                val isSelected = tone.uriString == selectedUri || (selectedUri.isBlank() && tones.firstOrNull() == tone)
+            items(tones, key = { it.uriString.ifBlank { it.title } }) { tone ->
+                val isSelected = tone.uriString == selectedUri || (selectedUri.isBlank() && tone == tones.firstOrNull())
                 val isPlaying = playingUri == tone.uriString
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(20.dp))
-                        .background(if (isSelected) colors.mintSurface else colors.surfaceSubtle)
-                        .border(
-                            0.75.dp,
-                            if (isSelected) colors.accent.copy(alpha = 0.40f) else colors.separator,
-                            RoundedCornerShape(20.dp)
-                        )
-                        .applePressScale(pressedScale = 0.985f, onClick = {
+                        .background(if (isSelected) colors.mintSurface else colors.surface)
+                        .border(if (isSelected) 1.dp else 0.75.dp, if (isSelected) colors.borderActive else colors.border, RoundedCornerShape(20.dp))
+                        .applePressScale(glassBulge = true, onClick = {
                             haptics.tick()
                             onSelectAndTogglePlay(tone)
                         })
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = GlassIcons.Check,
-                            contentDescription = "সিলেক্টেড",
-                            tint = colors.accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                    }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tone.title,
-                            color = colors.ink,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(text = tone.subtitle, color = colors.secondary, fontSize = 12.sp)
+                        Text(tone.title, color = colors.ink, fontSize = 15.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(tone.subtitle, color = colors.secondary, fontSize = 12.sp)
                     }
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(if (isPlaying) colors.accent else colors.surface)
-                            .border(0.6.dp, colors.separator, CircleShape),
+                            .background(if (isPlaying) colors.accent else if (isSelected) colors.surface else colors.chipNeutral),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isPlaying) GlassIcons.StopSquare else GlassIcons.Play,
+                            imageVector = if (isPlaying) GlassIcons.Stop else GlassIcons.Play,
                             contentDescription = if (isPlaying) "থামান" else "বাজান",
-                            tint = if (isPlaying) Color.White else colors.ink,
-                            modifier = Modifier.size(17.dp)
+                            tint = if (isPlaying) Color.White else if (isSelected) colors.accentTextOnTint else colors.ink,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -327,43 +573,50 @@ fun SoundsTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsTab(
     settings: AlarmSettings,
     glassConfig: AppleGlassConfig,
+    topInsets: TopBarInsets,
     onSettingsChange: (AlarmSettings) -> Unit,
     onGlassConfigChange: (AppleGlassConfig) -> Unit
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
-    val durationOptions = listOf(1, 2, 3, 5, 10, 15)
-    val snoozeOptions = listOf(5, 10, 15, 20, 30, 45, 60, 90, 120)
 
-    AppleRubberBandContainer(modifier = Modifier.fillMaxSize()) {
+    AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.settingsBackdrop)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 108.dp, bottom = 148.dp, start = 18.dp, end = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(
+                start = GlassHeaderMetrics.HorizontalMargin,
+                end = GlassHeaderMetrics.HorizontalMargin,
+                top = topInsets.contentTopPadding,
+                bottom = topInsets.bottomNavPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
-                Text("অ্যালার্ম ও নোটিফিকেশন সেটিংস", color = colors.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            // 1. Ring Duration
-            item {
+            // 1. Ring duration
+            item(key = "ring_duration") {
                 SettingsGroupCard(title = "কত মিনিট ধরে বাজবে") {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Text(
+                        "অ্যালার্ম বন্ধ না করলে নির্ধারিত সময় পর অটো-স্টপ হয়ে মিসড অ্যালার্ম নোটিফিকেশন দেখাবে।",
+                        color = colors.secondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        durationOptions.forEach { min ->
-                            val active = settings.ringDurationMinutes == min
-                            ChipPill(
-                                text = AlarmFormatters.formatMinutesBn(min),
-                                active = active,
+                        AlarmFormatters.ALLOWED_RING_DURATIONS.forEach { dur ->
+                            TonalSelectChip(
+                                label = AlarmFormatters.formatMinutesBn(dur),
+                                selected = settings.ringDurationMinutes == dur,
                                 onClick = {
                                     haptics.tick()
-                                    onSettingsChange(settings.copy(ringDurationMinutes = min))
+                                    onSettingsChange(settings.copy(ringDurationMinutes = dur))
                                 }
                             )
                         }
@@ -371,20 +624,24 @@ fun SettingsTab(
                 }
             }
 
-            // 2. Primary Notification Snooze (5 min .. 2 hours!)
-            item {
-                SettingsGroupCard(
-                    title = "নোটিফিকেশন প্রধান স্নুজ বাটন (৫ মি. – ২ ঘণ্টা)",
-                    subtitle = "এখানে যা সিলেক্ট করবেন, অ্যালার্মের নোটিফিকেশনে ঠিক সেই বাটনটাই (${AlarmFormatters.formatSnoozeActionLabel(settings.primarySnoozeMinutes)}) দেখাবে।"
-                ) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 2. ONLY the single primary notification snooze button (5 min – 2 hours)
+            item(key = "primary_snooze") {
+                SettingsGroupCard(title = "নোটিফিকেশন স্নুজ বাটন (৫ মি. – ২ ঘণ্টা)") {
+                    Text(
+                        "এখানে যা সিলেক্ট করবেন, অ্যালার্মের নোটিফিকেশনে শুধু সেই একটি বাটনটাই (${AlarmFormatters.formatSnoozeActionLabel(settings.primarySnoozeMinutes)}) দেখাবে এবং ক্লিক করলেই ঠিক অতক্ষণ পর আবার বাজবে।",
+                        color = colors.secondary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.5.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        snoozeOptions.forEach { min ->
-                            ChipPill(
-                                text = AlarmFormatters.formatMinutesBn(min),
-                                active = settings.primarySnoozeMinutes == min,
+                        AlarmFormatters.ALLOWED_SNOOZE_MINUTES.forEach { min ->
+                            TonalSelectChip(
+                                label = AlarmFormatters.formatMinutesBn(min),
+                                selected = settings.primarySnoozeMinutes == min,
                                 onClick = {
                                     haptics.tick()
                                     onSettingsChange(settings.copy(primarySnoozeMinutes = min))
@@ -395,38 +652,17 @@ fun SettingsTab(
                 }
             }
 
-            // 3. Secondary Notification Quick Snooze
-            item {
-                SettingsGroupCard(
-                    title = "দ্বিতীয় কুইক স্নুজ বাটন",
-                    subtitle = "নোটিফিকেশনে দ্বিতীয় দ্রুত অপশন হিসেবে থাকবে।"
-                ) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 3. Power button & sound behavior
+            item(key = "power_sound") {
+                SettingsGroupCard(title = "পাওয়ার বাটন ও সাউন্ড আচরণ") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf(5, 10, 15, 20, 30, 60).forEach { min ->
-                            ChipPill(
-                                text = AlarmFormatters.formatMinutesBn(min),
-                                active = settings.secondarySnoozeMinutes == min,
-                                onClick = {
-                                    haptics.tick()
-                                    onSettingsChange(settings.copy(secondarySnoozeMinutes = min))
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Hardware Power Button & Audio Behavior
-            item {
-                SettingsGroupCard(title = "পাওয়ার বাটন ও সাউন্ড আচরণ") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PowerButtonAction.entries.forEach { act ->
-                            ChipPill(
-                                text = act.labelBn,
-                                active = settings.powerButtonAction == act,
+                            TonalSelectChip(
+                                label = act.labelBn,
+                                selected = settings.powerButtonAction == act,
                                 onClick = {
                                     haptics.tick()
                                     onSettingsChange(settings.copy(powerButtonAction = act))
@@ -434,52 +670,67 @@ fun SettingsTab(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(thickness = AppleSeparatorThickness, color = colors.separator)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    ToggleRow("ধীরে ধীরে ভলিউম বাড়বে", settings.gradualVolume) {
-                        onSettingsChange(settings.copy(gradualVolume = it))
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    ToggleRow("ট্যাপটিক হ্যাপটিক্স", settings.hapticsEnabled) {
-                        onSettingsChange(settings.copy(hapticsEnabled = it))
-                    }
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = colors.divider, thickness = 0.5.dp)
+                    SettingsSwitchRow(
+                        label = "ধীরে ধীরে ভলিউম বাড়বে",
+                        checked = settings.gradualVolume,
+                        onCheckedChange = { onSettingsChange(settings.copy(gradualVolume = it)) }
+                    )
+                    HorizontalDivider(color = colors.divider, thickness = 0.5.dp)
+                    SettingsSwitchRow(
+                        label = "ট্যাপটিক হ্যাপটিক্স",
+                        checked = settings.hapticsEnabled,
+                        onCheckedChange = { onSettingsChange(settings.copy(hapticsEnabled = it)) }
+                    )
                 }
             }
 
-            // 5. Liquid Glass Studio
-            item {
+            // 4. Liquid Glass Optics Studio (with custom emerald glass sliders!)
+            item(key = "glass_studio") {
                 SettingsGroupCard(title = "Liquid Glass অপটিক্স স্টুডিও") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassStyle.entries.forEach { st ->
-                            ChipPill(
-                                text = st.name.lowercase().replaceFirstChar { it.uppercase() },
-                                active = glassConfig.style == st,
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassStylePreset.entries.forEach { preset ->
+                            TonalSelectChip(
+                                label = preset.label,
+                                selected = glassConfig.style == preset,
                                 onClick = {
                                     haptics.tick()
-                                    onGlassConfigChange(glassConfig.copy(style = st))
+                                    onGlassConfigChange(glassConfig.copy(style = preset))
                                 }
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("ব্লার রেডিয়াস: ${glassConfig.blurRadiusDp.toInt()} dp", color = colors.ink, fontSize = 13.sp)
-                    Slider(
-                        value = glassConfig.blurRadiusDp,
-                        onValueChange = { onGlassConfigChange(glassConfig.copy(blurRadiusDp = it)) },
-                        valueRange = 2f..20f,
-                        colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent)
-                    )
-                    Text("লেন্স রিফ্র্যাকশন: ${(glassConfig.lensAmountFraction * 100).toInt()}%", color = colors.ink, fontSize = 13.sp)
-                    Slider(
-                        value = glassConfig.lensAmountFraction,
-                        onValueChange = { onGlassConfigChange(glassConfig.copy(lensAmountFraction = it)) },
-                        valueRange = 0f..1.4f,
-                        colors = SliderDefaults.colors(thumbColor = colors.accent, activeTrackColor = colors.accent)
-                    )
-                    ToggleRow("ডার্ক মোড", settings.darkTheme) {
-                        onSettingsChange(settings.copy(darkTheme = it))
+                    Spacer(Modifier.height(14.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("ব্লার রেডিয়াস", color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${AlarmFormatters.toBengaliNumber(glassConfig.blurRadiusDp.toInt())} dp", color = colors.accentTextOnTint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    GlassEmeraldSlider(
+                        value = glassConfig.blurRadiusDp,
+                        valueRange = 4f..28f,
+                        onValueChange = { onGlassConfigChange(glassConfig.copy(blurRadiusDp = it, scrollBlurRadiusDp = it.coerceAtMost(22f))) }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("লেন্স রিফ্র্যাকশন", color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("${AlarmFormatters.toBengaliNumber(glassConfig.refractionPercent.toInt())}%", color = colors.accentTextOnTint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    GlassEmeraldSlider(
+                        value = glassConfig.refractionPercent,
+                        valueRange = 0f..100f,
+                        onValueChange = { onGlassConfigChange(glassConfig.copy(refractionPercent = it)) }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = colors.divider, thickness = 0.5.dp)
+                    SettingsSwitchRow(
+                        label = "ডার্ক মোড",
+                        checked = settings.darkTheme,
+                        onCheckedChange = { onSettingsChange(settings.copy(darkTheme = it)) }
+                    )
                 }
             }
         }
@@ -487,59 +738,61 @@ fun SettingsTab(
 }
 
 @Composable
-private fun SettingsGroupCard(
-    title: String,
-    subtitle: String? = null,
-    content: @Composable () -> Unit
-) {
+private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
     val colors = LocalAppleColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(colors.surfaceSubtle)
-            .border(0.75.dp, colors.separator, RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(colors.surface)
+            .border(0.75.dp, colors.border, RoundedCornerShape(22.dp))
             .padding(16.dp)
     ) {
-        Text(text = title, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        if (subtitle != null) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = subtitle, color = colors.secondary, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-        Spacer(modifier = Modifier.height(12.dp))
+        Text(title, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
         content()
     }
 }
 
 @Composable
-private fun ChipPill(text: String, active: Boolean, onClick: () -> Unit) {
+private fun SettingsSwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val colors = LocalAppleColors.current
-    Box(
+    Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(if (active) colors.accent else colors.surface)
-            .border(0.6.dp, if (active) colors.accent else colors.separator, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = text,
-            color = if (active) Color.White else colors.ink,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium
-        )
+        Text(label, color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        AppleCheckToggle(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun TonalSelectChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalAppleColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) colors.mintSurface else colors.chipNeutral)
+            .border(
+                width = if (selected) 1.dp else 0.75.dp,
+                color = if (selected) colors.borderActive else colors.border,
+                shape = CircleShape
+            )
+            .applePressScale(glassBulge = true, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = colors.ink, fontSize = 14.sp)
-        AppleCheckToggle(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text = label,
+            style = TextStyle(
+                color = if (selected) colors.accentTextOnTint else colors.ink,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            )
+        )
     }
 }

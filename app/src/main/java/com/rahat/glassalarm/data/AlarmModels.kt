@@ -14,17 +14,19 @@ data class AlarmItem(
     val minute: Int,
     val label: String,
     val enabled: Boolean,
-    val repeatDays: Set<Int> = emptySet(), // Calendar.SUNDAY(1)..Calendar.SATURDAY(7)
-    val customSnoozeMinutes: Int? = null,  // null = use global primarySnoozeMinutes
+    val repeatDays: Set<Int> = emptySet(),
+    val customSnoozeMinutes: Int? = null,
     val customRingDurationMinutes: Int? = null,
     val vibrate: Boolean = true
 )
 
+/**
+ * Only a single primary dynamic snooze interval (5–120 min) is kept per user request.
+ */
 @Immutable
 data class AlarmSettings(
-    val ringDurationMinutes: Int = 5,         // 1, 2, 3, 5, 10, 15 min
-    val primarySnoozeMinutes: Int = 30,       // 5..120 min (shown dynamically in notification!)
-    val secondarySnoozeMinutes: Int = 10,     // secondary quick button in notification
+    val ringDurationMinutes: Int = 5,
+    val primarySnoozeMinutes: Int = 30,
     val gradualVolume: Boolean = true,
     val powerButtonAction: PowerButtonAction = PowerButtonAction.SNOOZE,
     val selectedRingtoneUri: String = "",
@@ -53,7 +55,28 @@ data class ToneOption(
 )
 
 object AlarmFormatters {
+    val ALLOWED_SNOOZE_MINUTES = listOf(5, 10, 15, 20, 30, 45, 60, 90, 120)
+    val ALLOWED_RING_DURATIONS = listOf(1, 2, 3, 5, 10, 15)
+
     private val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+    private val dayLabelsShort = mapOf(
+        Calendar.SATURDAY to "শনি",
+        Calendar.SUNDAY to "রবি",
+        Calendar.MONDAY to "সোম",
+        Calendar.TUESDAY to "মঙ্গল",
+        Calendar.WEDNESDAY to "বুধ",
+        Calendar.THURSDAY to "বৃহঃ",
+        Calendar.FRIDAY to "শুক্র"
+    )
+    private val orderedDays = listOf(
+        Calendar.SATURDAY,
+        Calendar.SUNDAY,
+        Calendar.MONDAY,
+        Calendar.TUESDAY,
+        Calendar.WEDNESDAY,
+        Calendar.THURSDAY,
+        Calendar.FRIDAY
+    )
 
     fun toBengaliNumber(value: Int): String =
         value.toString().map { ch -> if (ch in '0'..'9') bnDigits[ch - '0'] else ch }.joinToString("")
@@ -68,23 +91,38 @@ object AlarmFormatters {
         return text to period
     }
 
-    fun formatMinutesBn(minutes: Int): String {
+    /** Compact Bengali interval for chips & notification button, e.g. "৩০ মি.", "১ ঘণ্টা", "১ ঘণ্টা ৩০ মি." */
+    fun formatSnoozeShortBn(minutes: Int): String {
+        val safe = minutes.coerceAtLeast(1)
+        val h = safe / 60
+        val m = safe % 60
         return when {
-            minutes == 60 -> "১ ঘণ্টা"
-            minutes == 90 -> "১ ঘণ্টা ৩০ মি."
-            minutes == 120 -> "২ ঘণ্টা"
-            minutes > 60 -> "${toBengaliNumber(minutes / 60)} ঘণ্টা ${toBengaliNumber(minutes % 60)} মি."
-            else -> "${toBengaliNumber(minutes)} মিনিট"
+            h == 0 -> "${toBengaliNumber(m)} মি."
+            m == 0 -> "${toBengaliNumber(h)} ঘণ্টা"
+            else -> "${toBengaliNumber(h)} ঘণ্টা ${toBengaliNumber(m)} মি."
         }
     }
 
-    fun formatSnoozeActionLabel(minutes: Int): String {
+    fun formatMinutesBn(minutes: Int): String {
+        val safe = minutes.coerceAtLeast(1)
+        val h = safe / 60
+        val m = safe % 60
         return when {
-            minutes == 60 -> "+১ ঘণ্টা পর আবার"
-            minutes == 90 -> "+১.৫ ঘণ্টা পর আবার"
-            minutes == 120 -> "+২ ঘণ্টা পর আবার"
-            else -> "+${toBengaliNumber(minutes)} মি. পর আবার"
+            h == 0 -> "${toBengaliNumber(m)} মিনিট"
+            m == 0 -> "${toBengaliNumber(h)} ঘণ্টা"
+            else -> "${toBengaliNumber(h)} ঘণ্টা ${toBengaliNumber(m)} মি."
         }
+    }
+
+    /** Single dynamic notification action label, e.g. "+৩০ মি. পর আবার", "+১ ঘণ্টা পর আবার" */
+    fun formatSnoozeActionLabel(minutes: Int): String = "+${formatSnoozeShortBn(minutes)} পর আবার"
+
+    fun formatRepeatDaysBn(days: Set<Int>): String {
+        if (days.isEmpty()) return "একবার"
+        if (days.size == 7) return "প্রতিদিন"
+        val weekdays = setOf(Calendar.SUNDAY, Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY)
+        if (days == weekdays) return "রবি–বৃহঃ"
+        return orderedDays.filter { it in days }.mapNotNull { dayLabelsShort[it] }.joinToString(", ")
     }
 
     fun nextTriggerMillis(alarm: AlarmItem, nowMillis: Long = System.currentTimeMillis()): Long {
@@ -96,17 +134,12 @@ object AlarmFormatters {
             set(Calendar.MILLISECOND, 0)
         }
         if (alarm.repeatDays.isEmpty()) {
-            if (cal.timeInMillis <= nowMillis) {
-                cal.add(Calendar.DAY_OF_YEAR, 1)
-            }
+            if (cal.timeInMillis <= nowMillis) cal.add(Calendar.DAY_OF_YEAR, 1)
             return cal.timeInMillis
         }
         for (offset in 0..7) {
-            val candidate = (cal.clone() as Calendar).apply {
-                add(Calendar.DAY_OF_YEAR, offset)
-            }
-            val dow = candidate.get(Calendar.DAY_OF_WEEK)
-            if (dow in alarm.repeatDays && candidate.timeInMillis > nowMillis) {
+            val candidate = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, offset) }
+            if (candidate.get(Calendar.DAY_OF_WEEK) in alarm.repeatDays && candidate.timeInMillis > nowMillis) {
                 return candidate.timeInMillis
             }
         }
@@ -190,12 +223,12 @@ object AlarmStore {
         val raw = prefs.getString(KEY_SETTINGS, null) ?: return AlarmSettings()
         return runCatching {
             val o = JSONObject(raw)
+            // Safely ignores any legacy "secondarySnooze" key from v1.0.0 upgrades
             val pb = runCatching { PowerButtonAction.valueOf(o.optString("powerBtn", "SNOOZE")) }
                 .getOrDefault(PowerButtonAction.SNOOZE)
             AlarmSettings(
                 ringDurationMinutes = o.optInt("ringDuration", 5).coerceIn(1, 30),
                 primarySnoozeMinutes = o.optInt("primarySnooze", 30).coerceIn(5, 120),
-                secondarySnoozeMinutes = o.optInt("secondarySnooze", 10).coerceIn(5, 120),
                 gradualVolume = o.optBoolean("gradualVolume", true),
                 powerButtonAction = pb,
                 selectedRingtoneUri = o.optString("ringtoneUri", ""),
@@ -210,7 +243,6 @@ object AlarmStore {
         val o = JSONObject().apply {
             put("ringDuration", settings.ringDurationMinutes)
             put("primarySnooze", settings.primarySnoozeMinutes)
-            put("secondarySnooze", settings.secondarySnoozeMinutes)
             put("gradualVolume", settings.gradualVolume)
             put("powerBtn", settings.powerButtonAction.name)
             put("ringtoneUri", settings.selectedRingtoneUri)
@@ -231,33 +263,32 @@ object AlarmStore {
             minute = 30,
             label = "সকালের শুরু",
             enabled = true,
-            repeatDays = setOf(Calendar.SATURDAY, Calendar.SUNDAY, Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY),
-            customSnoozeMinutes = 30
+            repeatDays = setOf(
+                Calendar.SATURDAY, Calendar.SUNDAY, Calendar.MONDAY,
+                Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY
+            )
         ),
         AlarmItem(
             id = 102,
             hour24 = 7,
             minute = 0,
-            label = "পড়াশোনা ও রুটিন",
+            label = "পড়াশোনা ও রুটিন",
             enabled = false,
-            repeatDays = setOf(Calendar.SUNDAY, Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY),
-            customSnoozeMinutes = 20
+            repeatDays = setOf(Calendar.SUNDAY, Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY)
         ),
         AlarmItem(
             id = 103,
             hour24 = 14,
             minute = 0,
             label = "দুপুরের বিরতি",
-            enabled = false,
-            customSnoozeMinutes = 15
+            enabled = false
         ),
         AlarmItem(
             id = 104,
             hour24 = 22,
             minute = 30,
             label = "ঘুমানোর প্রস্তুতি",
-            enabled = false,
-            customSnoozeMinutes = 60
+            enabled = false
         )
     )
 }
