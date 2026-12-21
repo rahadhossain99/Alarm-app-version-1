@@ -29,9 +29,9 @@ data class AppleGlassConfig(
     val style: GlassStylePreset = GlassStylePreset.LIQUID,
     val blurRadiusDp: Float = 18f,
     val scrollBlurRadiusDp: Float = 16f,
-    val refractionPercent: Float = 85f,
-    val saturation: Float = 1.80f,
-    val dispersion: Float = 0.08f,
+    val refractionPercent: Float = 35f,
+    val saturation: Float = 1.05f,
+    val dispersion: Float = 0.02f,
     val bevelPx: Float = 26f
 )
 
@@ -122,7 +122,7 @@ fun buildBackdropRenderEffect(
     val satEffect = AndroidRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(satMatrix))
     val safeBlur = blurPx.coerceAtLeast(1f)
     val blurEffect = AndroidRenderEffect.createBlurEffect(safeBlur, safeBlur, Shader.TileMode.CLAMP)
-    // Inner first (saturation boost), outer second (CLAMP blur) keeps vivid emerald/mint bleed
+    // Inner first (saturation boost), outer second (CLAMP blur) keeps colours natural
     val frosted = AndroidRenderEffect.createChainEffect(blurEffect, satEffect)
 
     return if (enableRefraction && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

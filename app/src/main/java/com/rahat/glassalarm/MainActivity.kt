@@ -396,7 +396,7 @@ class MainActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(headerIcon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                                Icon(headerIcon, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
                                 AnimatedContent(targetState = headerTitle, label = "headerTitle") { title ->
                                     Text(
                                         text = title,
@@ -433,13 +433,13 @@ class MainActivity : ComponentActivity() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-                                    Text("নতুন", color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Text("নতুন", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
 
-                        // Floating Emerald Glass Feedback Pill
+                        // Floating neutral dark Feedback Pill (iOS toast style)
                         AnimatedVisibility(
                             visible = feedbackMessage != null,
                             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.90f, animationSpec = AppleMotion.cardPress()),
@@ -451,14 +451,16 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .shadow(10.dp, CircleShape, ambientColor = colors.accent.copy(alpha = 0.25f))
+                                    .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.18f))
                                     .clip(CircleShape)
-                                    .background(colors.mintSurface)
-                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                                    // Neutral toast: near-black pill in light theme,
+                                    // white pill in dark theme (ink/background swap).
+                                    .background(colors.ink)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = feedbackMessage ?: "",
-                                    color = colors.accentTextOnTint,
+                                    color = colors.background,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )

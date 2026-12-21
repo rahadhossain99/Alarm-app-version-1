@@ -34,8 +34,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -76,17 +76,15 @@ import kotlin.math.roundToInt
 class AlarmRingActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val settings = AlarmStore.loadSettings(this)
-        val style = if (settings.darkTheme) {
-            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-        } else {
-            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-        }
+        // Ringing screen is always a dark, calm surface (like iOS lock screen),
+        // so system bar icons stay light regardless of the in-app theme.
+        val style = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
         super.onCreate(savedInstanceState)
 
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !settings.darkTheme
-            isAppearanceLightNavigationBars = !settings.darkTheme
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -124,7 +122,6 @@ class AlarmRingActivity : ComponentActivity() {
         setContent {
             GlassAlarmTheme(darkTheme = settings.darkTheme) {
                 val colors = LocalAppleColors.current
-                val onPrimary = MaterialTheme.colorScheme.onPrimary
                 val haptics = rememberAppleHaptics(enabled = settings.hapticsEnabled)
                 val pulse = rememberInfiniteTransition(label = "ringPulse")
                 val haloScale by pulse.animateFloat(
@@ -144,7 +141,11 @@ class AlarmRingActivity : ComponentActivity() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(colors.background)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF1C1C1E), Color.Black)
+                                )
+                            )
                             .statusBarsPadding()
                             .navigationBarsPadding()
                             .padding(horizontal = 24.dp, vertical = 32.dp),
@@ -165,7 +166,7 @@ class AlarmRingActivity : ComponentActivity() {
                                         .clip(CircleShape)
                                         .background(
                                             Brush.radialGradient(
-                                                listOf(colors.accent.copy(alpha = 0.35f), Color.Transparent)
+                                                listOf(colors.accent.copy(alpha = 0.28f), Color.Transparent)
                                             )
                                         )
                                 )
@@ -177,20 +178,20 @@ class AlarmRingActivity : ComponentActivity() {
                                         .background(colors.accent),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(GlassIcons.Bell, contentDescription = null, tint = onPrimary, modifier = Modifier.size(36.dp))
+                                    Icon(GlassIcons.Bell, contentDescription = null, tint = Color.White, modifier = Modifier.size(36.dp))
                                 }
                             }
                             Spacer(modifier = Modifier.height(30.dp))
                             Text(
                                 text = timeText,
-                                color = colors.ink,
-                                fontSize = 58.sp,
-                                fontWeight = FontWeight.Thin,
+                                color = Color.White,
+                                fontSize = 64.sp,
+                                fontWeight = FontWeight.Light,
                                 letterSpacing = (-1.6).sp,
                                 style = TextStyle(fontFeatureSettings = "tnum")
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = label, color = colors.secondary, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                            Text(text = label, color = Color.White.copy(alpha = 0.60f), fontSize = 17.sp, fontWeight = FontWeight.Medium)
                         }
 
                         Column(
@@ -198,24 +199,17 @@ class AlarmRingActivity : ComponentActivity() {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            // Single dynamic glass snooze pill
+                            // Translucent grey snooze button on the dark ringing surface
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(58.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                if (colors.isLight) Color.White.copy(alpha = 0.92f) else colors.mintSurface,
-                                                colors.mintSurface
-                                            )
-                                        )
-                                    )
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
                                     .border(
-                                        1.dp,
-                                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), colors.borderActive)),
-                                        CircleShape
+                                        0.5.dp,
+                                        Color.White.copy(alpha = 0.18f),
+                                        RoundedCornerShape(20.dp)
                                     )
                                     .applePressScale(glassBulge = true, onClick = {
                                         haptics.impactMedium()
@@ -224,11 +218,11 @@ class AlarmRingActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(GlassIcons.SnoozeClock, contentDescription = null, tint = colors.accentTextOnTint, modifier = Modifier.size(22.dp))
+                                Icon(GlassIcons.SnoozeClock, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                                 Spacer(modifier = Modifier.size(10.dp))
                                 Text(
                                     text = AlarmFormatters.formatSnoozeActionLabel(primarySnooze),
-                                    color = colors.ink,
+                                    color = Color.White,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -280,17 +274,17 @@ private fun AppleSlideToStopTrack(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(trackHeight)
-                .shadow(12.dp, CircleShape, ambientColor = colors.accent.copy(alpha = 0.24f))
-                .clip(CircleShape)
+                .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = colors.accent.copy(alpha = 0.24f))
+                .clip(RoundedCornerShape(20.dp))
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            colors.accent.copy(alpha = if (colors.isLight) 0.16f else 0.24f),
-                            colors.accent.copy(alpha = if (colors.isLight) 0.26f else 0.36f)
+                            colors.accent.copy(alpha = 0.18f),
+                            colors.accent.copy(alpha = 0.30f)
                         )
                     )
                 )
-                .border(1.dp, colors.accent.copy(alpha = 0.42f), CircleShape)
+                .border(0.5.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
                 .padding(trackPad),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -303,7 +297,7 @@ private fun AppleSlideToStopTrack(
 
             Text(
                 text = "স্লাইড করে বন্ধ করুন",
-                color = colors.ink.copy(alpha = (textAlpha * (1f - progress * 1.4f)).coerceIn(0f, 1f)),
+                color = Color.White.copy(alpha = (textAlpha * (1f - progress * 1.4f)).coerceIn(0f, 1f)),
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.Center)
@@ -363,7 +357,7 @@ private fun AppleSlideToStopTrack(
         // Accessibility tap-to-dismiss fallback
         Text(
             text = "অথবা এখানে ট্যাপ করে বন্ধ করুন",
-            color = colors.secondary,
+            color = Color.White.copy(alpha = 0.55f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier

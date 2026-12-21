@@ -62,23 +62,23 @@ jobs:
           BUILD_TYPE="${{ github.event.inputs.build_type || 'release' }}"
           if [ "$BUILD_TYPE" = "debug" ]; then
             gradle assembleDebug --build-cache --parallel
-            cp app/build/outputs/apk/debug/*.apk GlassAlarm-v2.2.1.apk
+            cp app/build/outputs/apk/debug/*.apk GlassAlarm-v2.3.0.apk
           else
             gradle assembleRelease --build-cache --parallel
-            cp app/build/outputs/apk/release/*.apk GlassAlarm-v2.2.1.apk
+            cp app/build/outputs/apk/release/*.apk GlassAlarm-v2.3.0.apk
           fi
 
       - name: Publish APK Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: GlassAlarm-v2.2.1-apk
-          path: GlassAlarm-v2.2.1.apk
+          name: GlassAlarm-v2.3.0-apk
+          path: GlassAlarm-v2.3.0.apk
 
       - name: Publish GitHub Release
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: "v2.2.1-${{ github.run_number }}"
-          name: "GlassAlarm v2.2.1 (Build #${{ github.run_number }})"
-          body: "Automated build of GlassAlarm v2.2.1 (GitHub Actions Node 24 CI Fix + 120fps 3D iOS Wheel Time Picker + PageSheet Backdrop Scale + Collapsing Large Titles + iOS 26 Labeled Liquid Glass Tab Bar + Slide-to-Stop Ring Screen)."
-          files: GlassAlarm-v2.2.1.apk
+          tag_name: "v2.3.0-${{ github.run_number }}"
+          name: "GlassAlarm v2.3.0 (Build #${{ github.run_number }})"
+          body: "Automated build of GlassAlarm v2.3.0 (GitHub Actions Node 24 CI Fix + 120fps 3D iOS Wheel Time Picker + PageSheet Backdrop Scale + Collapsing Large Titles + iOS 26 Labeled Liquid Glass Tab Bar + Slide-to-Stop Ring Screen)."
+          files: GlassAlarm-v2.3.0.apk

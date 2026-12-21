@@ -89,7 +89,7 @@ private class GlassCacheHolder {
  * Zero-allocation 6-layer iOS 26 Liquid Glass modifier:
  * - Caches Path, Brushes, and RenderEffect outside onDrawBehind
  * - Uses plain holder object for window position (zero recomposition)
- * - Luminous rim in BOTH light (#FFFFFF) and dark (#0B0F0D) mode
+ * - Luminous rim in BOTH light (#FFFFFF) and dark mode
  */
 fun Modifier.appleLiquidGlass(
     backdrop: LayerBackdropState,
@@ -127,9 +127,8 @@ fun Modifier.appleLiquidGlass(
             shape = RoundedCornerShape(cornerRadius)
             clip = false
             this.shadowElevation = elevationPx
-            ambientShadowColor = if (colors.isLight) Color(0xFF0A2E1A).copy(alpha = 0.14f)
-                else colors.accent.copy(alpha = 0.10f)
-            spotShadowColor = if (colors.isLight) Color(0xFF102A1E).copy(alpha = 0.18f)
+            ambientShadowColor = Color.Black.copy(alpha = if (colors.isLight) 0.10f else 0.45f)
+            spotShadowColor = if (colors.isLight) Color.Black.copy(alpha = 0.14f)
                 else Color.Black.copy(alpha = 0.65f)
         }
         .drawWithCache {
@@ -143,14 +142,14 @@ fun Modifier.appleLiquidGlass(
                 Brush.verticalGradient(
                     0.00f to Color.White.copy(alpha = 0.52f * sheenMultiplier),
                     0.38f to Color.White.copy(alpha = 0.18f * sheenMultiplier),
-                    0.72f to Color(0xFFEFF7F0).copy(alpha = 0.15f * sheenMultiplier),
+                    0.72f to Color.White.copy(alpha = 0.12f * sheenMultiplier),
                     1.00f to Color.White.copy(alpha = 0.34f * sheenMultiplier)
                 )
             } else {
                 Brush.verticalGradient(
                     0.00f to Color.White.copy(alpha = 0.24f * sheenMultiplier),
                     0.45f to Color.White.copy(alpha = 0.08f * sheenMultiplier),
-                    1.00f to Color(0xFF0A1410).copy(alpha = 0.28f * sheenMultiplier)
+                    1.00f to Color.Black.copy(alpha = 0.22f * sheenMultiplier)
                 )
             }
             val innerInset = 1.dp.toPx()
@@ -160,7 +159,7 @@ fun Modifier.appleLiquidGlass(
             val innerBrush = Brush.verticalGradient(
                 0.0f to Color.White.copy(alpha = if (colors.isLight) 0.80f else 0.36f),
                 0.5f to Color.Transparent,
-                1.0f to colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.18f)
+                1.0f to Color.White.copy(alpha = if (colors.isLight) 0.35f else 0.14f)
             )
             val rimStrokeWidth = 1.15.dp.toPx()
             val rimStroke = Stroke(width = rimStrokeWidth)
@@ -168,13 +167,13 @@ fun Modifier.appleLiquidGlass(
             val rimBrush = Brush.linearGradient(
                 0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.96f else 0.78f) * rimMultiplier),
                 0.28f to Color.White.copy(alpha = (if (colors.isLight) 0.34f else 0.24f) * rimMultiplier),
-                0.55f to (if (colors.isLight) Color(0xFF1B3B2B) else Color.Black).copy(alpha = 0.12f * rimMultiplier),
+                0.55f to Color.Black.copy(alpha = 0.10f * rimMultiplier),
                 0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.42f else 0.28f) * rimMultiplier),
                 1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.86f else 0.68f) * rimMultiplier),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             )
-            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.78f) else Color(0xFF141C18).copy(alpha = 0.80f)
+            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.78f) else Color(0xFF1C1C1E).copy(alpha = 0.80f)
 
             onDrawBehind {
                 if (w <= 1f || h <= 1f) return@onDrawBehind

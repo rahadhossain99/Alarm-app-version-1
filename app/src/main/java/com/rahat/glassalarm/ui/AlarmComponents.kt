@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +86,9 @@ fun AppleCheckToggle(
     var isPressed by remember { mutableStateOf(false) }
 
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.accent else if (colors.isLight) Color(0xFFE3E8E5) else Color(0xFF39393D),
+        targetValue = if (checked) {
+            if (colors.isLight) Color(0xFF34C759) else Color(0xFF30D158)
+        } else if (colors.isLight) Color(0xFFE9E9EB) else Color(0xFF39393D),
         animationSpec = AppleMotion.cardGlow(),
         label = "toggleTrack"
     )
@@ -169,7 +170,7 @@ fun AppleCheckToggle(
             Icon(
                 imageVector = GlassIcons.Check,
                 contentDescription = null,
-                tint = colors.accent,
+                tint = if (colors.isLight) Color(0xFF34C759) else Color(0xFF30D158),
                 modifier = Modifier
                     .size(14.dp)
                     .graphicsLayer {
@@ -184,7 +185,7 @@ fun AppleCheckToggle(
 }
 
 /**
- * Custom Emerald Glass Slider — ZERO Material 3 lavender/purple leakage!
+ * Custom iOS Glass Slider — orange accent track, ZERO Material 3 lavender/purple leakage!
  * Smooth expanding white glass capsule thumb on drag + integer-step haptic ticks.
  */
 @Composable
@@ -266,7 +267,7 @@ fun GlassEmeraldSlider(
         val totalWPx = with(density) { maxWidth.toPx() }
         val thumbCenterX = (displayFraction * (totalWPx - thumbWPx)).coerceIn(0f, (totalWPx - thumbWPx).coerceAtLeast(0f))
 
-        // Inactive + Active Emerald Gradient Track
+        // Inactive neutral track + active orange accent track
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -277,9 +278,7 @@ fun GlassEmeraldSlider(
                     val fillW = (size.width * displayFraction).coerceIn(0f, size.width)
                     if (fillW > 1f) {
                         drawRoundRect(
-                            brush = Brush.horizontalGradient(
-                                listOf(Color(0xFF059669), colors.accent)
-                            ),
+                            color = colors.accent,
                             topLeft = Offset.Zero,
                             size = Size(fillW, size.height),
                             cornerRadius = CornerRadius(trackHeightPx / 2f)
@@ -482,8 +481,8 @@ fun FloatingGlassBottomBar(
                     )
                     .clip(CircleShape)
                     .drawBehind {
-                        // Resting: soft mint pill. Lifted/dragging: translucent glass lens with bright rim!
-                        val restFill = if (colors.isLight) colors.mintSurface else colors.puck
+                        // Resting: soft orange-tint pill. Lifted/dragging: translucent glass lens with bright rim!
+                        val restFill = colors.puck
                         val liftAlpha = 0.50f * activeLift
                         val baseAlpha = if (colors.isLight) 0.78f else 0.72f
                         drawRect(color = restFill.copy(alpha = (baseAlpha - 0.30f * activeLift).coerceIn(0.42f, 0.85f)))

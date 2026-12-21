@@ -173,10 +173,10 @@ fun AddEditAlarmSheet(
                     spotColor = Color(0x24000000)
                 )
                 .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                .background(colors.surface)
+                .background(colors.background)
                 .border(
                     width = 0.8.dp,
-                    color = if (colors.isLight) Color.White.copy(alpha = 0.85f) else colors.border,
+                    color = colors.border,
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
                 )
                 .clickable(
@@ -296,8 +296,8 @@ fun AddEditAlarmSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(colors.chipNeutral)
-                        .border(0.75.dp, colors.divider, RoundedCornerShape(16.dp))
+                        .background(colors.surface)
+                        .border(0.75.dp, colors.border, RoundedCornerShape(16.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     BasicTextField(
@@ -326,7 +326,7 @@ fun AddEditAlarmSheet(
                             modifier = Modifier
                                 .size(41.dp)
                                 .clip(CircleShape)
-                                .background(if (selected) colors.accent else colors.puck)
+                                .background(if (selected) colors.accent else colors.chipNeutral)
                                 .applePressScale(glassBulge = true, onClick = {
                                     haptics.tick()
                                     repeatDays = if (selected) repeatDays - dayConst else repeatDays + dayConst
@@ -363,7 +363,7 @@ fun AddEditAlarmSheet(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (active) colors.accent else colors.puck)
+                                .background(if (active) colors.accent else colors.chipNeutral)
                                 .applePressScale(glassBulge = true, onClick = {
                                     haptics.tick()
                                     snoozeMin = mins
@@ -398,7 +398,7 @@ fun AddEditAlarmSheet(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (active) colors.accent else colors.puck)
+                                .background(if (active) colors.accent else colors.chipNeutral)
                                 .applePressScale(glassBulge = true, onClick = {
                                     haptics.tick()
                                     durationMin = mins
@@ -463,7 +463,7 @@ fun AddEditAlarmSheet(
 
 /**
  * 120fps 3D Cylindrical iOS Rotary Wheel Time Picker (Hour 01..12 | Minute 00..59 | AM/PM).
- * Adapts natively to GlassAlarm's Light-first pure-white / mint surface and Deep Emerald dark mode.
+ * Adapts natively to GlassAlarm's iOS grouped background, white surface and orange accent.
  */
 @Composable
 fun IosWheelTimePicker(
@@ -485,9 +485,9 @@ fun IosWheelTimePicker(
         modifier = modifier
             .fillMaxWidth()
             .height(pickerHeight)
-            .clip(RoundedCornerShape(24.dp))
-            .background(if (colors.isLight) Color(0xFFF6FAF7) else colors.chipNeutral)
-            .border(0.75.dp, colors.border, RoundedCornerShape(24.dp)),
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(0.75.dp, colors.border, RoundedCornerShape(16.dp)),
         contentAlignment = Alignment.Center
     ) {
         // iOS Frosted Selection Lens Bar across the center row
@@ -497,7 +497,7 @@ fun IosWheelTimePicker(
                 .padding(horizontal = 12.dp)
                 .height(rowHeight)
                 .clip(RoundedCornerShape(13.dp))
-                .background(if (colors.isLight) colors.mintSurface else colors.accent.copy(alpha = 0.16f))
+                .background(colors.mintSurface)
                 .border(0.9.dp, colors.borderActive, RoundedCornerShape(13.dp))
         )
 

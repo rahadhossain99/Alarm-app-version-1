@@ -1,11 +1,8 @@
 package com.rahat.glassalarm.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,7 +11,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -35,8 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import kotlinx.coroutines.flow.distinctUntilChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -58,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -80,7 +73,6 @@ import com.rahat.glassalarm.motion.AppleRubberBandContainer
 import com.rahat.glassalarm.motion.LocalAppleHaptics
 import com.rahat.glassalarm.motion.applePressScale
 import com.rahat.glassalarm.optics.AppleGlassConfig
-import com.rahat.glassalarm.optics.GlassHeaderMetrics
 import com.rahat.glassalarm.optics.GlassStylePreset
 import com.rahat.glassalarm.optics.LocalAppleColors
 import com.rahat.glassalarm.optics.TopBarInsets
@@ -121,14 +113,14 @@ fun AlarmsListTab(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = GlassHeaderMetrics.HorizontalMargin,
-                end = GlassHeaderMetrics.HorizontalMargin,
+                start = 16.dp,
+                end = 16.dp,
                 top = topInsets.contentTopPadding,
                 bottom = topInsets.bottomNavPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // iOS 26 Large Bold Title + Animated Countdown Subtitle + Summary Chips
+            // iOS Large Bold Title + Animated Countdown Subtitle + Summary Chips
             item(key = "countdown_header") {
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
                     Text(
@@ -179,9 +171,8 @@ fun AlarmsListTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(colors.mintSurface)
-                            .border(1.dp, colors.borderActive, RoundedCornerShape(20.dp))
                             .applePressScale(onClick = onRequestExactPermission)
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -195,7 +186,7 @@ fun AlarmsListTab(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("অনুমতি দিন", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("অনুমতি দিন", color = colors.accentTextOnTint, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -224,9 +215,10 @@ fun AlarmsListTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(if (colors.isLight) Color(0xFFF7FAF8) else colors.surface)
-                            .border(0.75.dp, colors.border, RoundedCornerShape(22.dp))
+                            .shadow(2.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surface)
+                            .border(0.75.dp, colors.border, RoundedCornerShape(16.dp))
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -264,7 +256,6 @@ private fun PresetPill(label: String, onClick: () -> Unit) {
         modifier = Modifier
             .clip(CircleShape)
             .background(colors.mintSurface)
-            .border(0.8.dp, colors.borderActive, CircleShape)
             .applePressScale(glassBulge = true, onClick = {
                 haptics.tick()
                 onClick()
@@ -298,7 +289,7 @@ private fun SummaryChip(text: String, highlighted: Boolean) {
         Text(
             text = text,
             style = TextStyle(
-                color = if (highlighted) colors.accentTextOnTint else colors.ink,
+                color = if (highlighted) colors.accentTextOnTint else colors.secondary,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -328,22 +319,6 @@ private fun SwipeableAlarmCard(
     val effectiveSnooze = alarm.customSnoozeMinutes ?: settings.primarySnoozeMinutes
     val effectiveDur = alarm.customRingDurationMinutes ?: settings.ringDurationMinutes
 
-    val borderColor by animateColorAsState(
-        targetValue = if (alarm.enabled) colors.borderActive else colors.border,
-        animationSpec = AppleMotion.cardGlow(),
-        label = "cardBorder"
-    )
-    val cardElevation by animateDpAsState(
-        targetValue = if (alarm.enabled && colors.isLight) 6.dp else 1.dp,
-        animationSpec = AppleMotion.cardGlow(),
-        label = "cardElev"
-    )
-    val timeAlpha by animateFloatAsState(
-        targetValue = if (alarm.enabled) 1f else 0.48f,
-        animationSpec = AppleMotion.cardGlow(),
-        label = "timeAlpha"
-    )
-
     Box(modifier = modifier.fillMaxWidth()) {
         // Revealed Delete Action Pill on left swipe
         val showDelete by remember(maxRevealPx) { derivedStateOf { (-offsetX.value / maxRevealPx) > 0.05f } }
@@ -371,36 +346,20 @@ private fun SwipeableAlarmCard(
             }
         }
 
-        // Foreground Alarm Card
-        val cardBrush = if (alarm.enabled) {
-            Brush.verticalGradient(listOf(colors.cardActiveTop, colors.cardActiveBottom))
-        } else {
-            Brush.verticalGradient(listOf(colors.surface, colors.surface))
-        }
-
+        // Foreground alarm card: flat white grouped surface
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { translationX = offsetX.value }
                 .shadow(
-                    elevation = cardElevation,
-                    shape = RoundedCornerShape(22.dp),
-                    ambientColor = if (alarm.enabled) colors.accent.copy(alpha = 0.14f) else Color(0x0E000000),
-                    spotColor = Color(0x0A000000)
+                    elevation = 2.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.06f),
+                    spotColor = Color.Black.copy(alpha = 0.06f)
                 )
-                .clip(RoundedCornerShape(22.dp))
-                .background(cardBrush)
-                .drawBehind {
-                    if (alarm.enabled && colors.isLight) {
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.85f),
-                            start = Offset(24f, 1f),
-                            end = Offset(size.width - 24f, 1f),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                    }
-                }
-                .border(if (alarm.enabled) 1.dp else 0.75.dp, borderColor, RoundedCornerShape(22.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.surface)
+                .border(0.75.dp, colors.border, RoundedCornerShape(16.dp))
                 .pointerInput(alarm.id) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -444,19 +403,19 @@ private fun SwipeableAlarmCard(
                     Text(
                         text = timeText,
                         style = TextStyle(
-                            color = colors.ink.copy(alpha = timeAlpha),
-                            fontSize = 46.sp,
-                            lineHeight = 50.sp,
+                            color = if (alarm.enabled) colors.ink else colors.secondary,
+                            fontSize = 44.sp,
+                            lineHeight = 48.sp,
                             fontWeight = FontWeight.Light,
-                            letterSpacing = (-1.2).sp,
+                            letterSpacing = (-1.0).sp,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         )
                     )
                     Text(
                         text = period,
-                        color = if (alarm.enabled) colors.accentTextOnTint else colors.secondary,
-                        fontSize = 17.sp,
+                        color = colors.secondary,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
@@ -467,11 +426,11 @@ private fun SwipeableAlarmCard(
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     if (alarm.enabled) {
-                        BreathingEmeraldDot(color = colors.accent)
+                        BreathingAccentDot(color = colors.accent)
                     }
                     Text(
                         text = alarm.label,
-                        color = colors.ink,
+                        color = if (alarm.enabled) colors.ink else colors.secondary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -516,8 +475,7 @@ private fun SwipeableAlarmCard(
                     modifier = Modifier
                         .height(30.dp)
                         .clip(CircleShape)
-                        .background(if (alarm.enabled) colors.surface else colors.chipNeutral)
-                        .border(0.8.dp, if (alarm.enabled) colors.borderActive else colors.border, CircleShape)
+                        .background(if (alarm.enabled) colors.mintSurface else colors.chipNeutral)
                         .applePressScale(glassBulge = true, onClick = {
                             haptics.impactMedium()
                             onTest()
@@ -581,12 +539,12 @@ fun SoundsTab(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = GlassHeaderMetrics.HorizontalMargin,
-                end = GlassHeaderMetrics.HorizontalMargin,
+                start = 16.dp,
+                end = 16.dp,
                 top = topInsets.contentTopPadding,
                 bottom = topInsets.bottomNavPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "sounds_large_title") {
                 Text(
@@ -602,28 +560,17 @@ fun SoundsTab(
                     modifier = Modifier.padding(bottom = 2.dp)
                 )
             }
-            // Hero "বর্তমান অ্যালার্ম টোন" Glass Card with Live Animated Equalizer!
+            // Hero "বর্তমান অ্যালার্ম টোন" card with live animated equalizer
             if (activeTone != null) {
                 item(key = "hero_tone") {
-                    val accent = Color(activeTone.accentHex)
                     val isHeroPlaying = playingUri == activeTone.uriString
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        accent.copy(alpha = if (colors.isLight) 0.16f else 0.22f),
-                                        if (colors.isLight) colors.mintSurface else colors.surface
-                                    )
-                                )
-                            )
-                            .border(
-                                1.dp,
-                                accent.copy(alpha = if (isHeroPlaying) 0.65f else 0.28f),
-                                RoundedCornerShape(26.dp)
-                            )
+                            .shadow(2.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.surface)
+                            .border(0.75.dp, colors.border, RoundedCornerShape(20.dp))
                             .applePressScale(glassBulge = true, onClick = {
                                 haptics.impactMedium()
                                 onSelectAndTogglePlay(activeTone)
@@ -643,9 +590,8 @@ fun SoundsTab(
                                 Box(
                                     modifier = Modifier
                                         .size(52.dp)
-                                        .shadow(8.dp, CircleShape, ambientColor = accent.copy(alpha = 0.35f))
                                         .clip(CircleShape)
-                                        .background(accent),
+                                        .background(colors.accent),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (isHeroPlaying) {
@@ -683,8 +629,7 @@ fun SoundsTab(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (isHeroPlaying) accent else colors.surface)
-                                    .border(0.8.dp, if (isHeroPlaying) accent else colors.border, CircleShape)
+                                    .background(if (isHeroPlaying) colors.accent else colors.mintSurface)
                                     .padding(horizontal = 14.dp, vertical = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -692,13 +637,13 @@ fun SoundsTab(
                                     Icon(
                                         if (isHeroPlaying) GlassIcons.Stop else GlassIcons.Play,
                                         contentDescription = null,
-                                        tint = if (isHeroPlaying) Color.White else colors.ink,
+                                        tint = if (isHeroPlaying) Color.White else colors.accentTextOnTint,
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
                                         if (isHeroPlaying) "থামান" else "শুনুন",
                                         style = TextStyle(
-                                            color = if (isHeroPlaying) Color.White else colors.ink,
+                                            color = if (isHeroPlaying) Color.White else colors.accentTextOnTint,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -715,12 +660,12 @@ fun SoundsTab(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colors.surface.copy(alpha = 0.72f))
+                                    .background(colors.chipNeutral)
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     activeTone.category.labelBn,
-                                    color = colors.ink,
+                                    color = colors.secondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -728,7 +673,7 @@ fun SoundsTab(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(colors.surface.copy(alpha = 0.72f))
+                                    .background(colors.chipNeutral)
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
@@ -763,12 +708,10 @@ fun SoundsTab(
                 }
             }
 
-            // Tone Cards with pastel mood badges & live equalizer wave!
+            // Tone cards with neutral badges & live equalizer wave
             items(filteredTones, key = { it.uriString.ifBlank { it.title } }) { tone ->
                 val isSelected = tone.uriString == selectedUri
                 val isPlaying = playingUri == tone.uriString
-                val accent = Color(tone.accentHex)
-                val badgeBg = Color(tone.badgeBgHex)
 
                 Row(
                     modifier = Modifier
@@ -778,16 +721,10 @@ fun SoundsTab(
                             placementSpec = AppleMotion.cardReorder(),
                             fadeOutSpec = tween(120)
                         )
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            if (isSelected) accent.copy(alpha = if (colors.isLight) 0.11f else 0.18f)
-                            else colors.surface
-                        )
-                        .border(
-                            width = if (isSelected) 1.2.dp else 0.75.dp,
-                            color = if (isSelected) accent.copy(alpha = 0.60f) else colors.border,
-                            shape = RoundedCornerShape(22.dp)
-                        )
+                        .shadow(2.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.surface)
+                        .border(0.75.dp, colors.border, RoundedCornerShape(16.dp))
                         .applePressScale(glassBulge = true, onClick = {
                             haptics.tick()
                             onSelectAndTogglePlay(tone)
@@ -804,8 +741,14 @@ fun SoundsTab(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isPlaying) accent else badgeBg),
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    when {
+                                        isPlaying -> colors.accent
+                                        isSelected -> colors.mintSurface
+                                        else -> colors.chipNeutral
+                                    }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (isPlaying) {
@@ -814,7 +757,7 @@ fun SoundsTab(
                                 Icon(
                                     imageVector = if (tone.isBuiltIn) GlassIcons.Bell else GlassIcons.MusicTone,
                                     contentDescription = null,
-                                    tint = accent,
+                                    tint = if (isSelected) colors.accentTextOnTint else colors.secondary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -836,12 +779,12 @@ fun SoundsTab(
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(badgeBg)
+                                            .background(colors.chipNeutral)
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
                                             tone.category.labelBn,
-                                            color = accent,
+                                            color = colors.secondary,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -863,14 +806,13 @@ fun SoundsTab(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (isPlaying) accent else if (isSelected) colors.surface else colors.chipNeutral)
-                            .border(0.8.dp, if (isSelected) accent.copy(alpha = 0.4f) else colors.border, CircleShape),
+                            .background(if (isPlaying) colors.accent else if (isSelected) colors.mintSurface else colors.chipNeutral),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isPlaying) GlassIcons.Stop else GlassIcons.Play,
                             contentDescription = if (isPlaying) "থামান" else "বাজান",
-                            tint = if (isPlaying) Color.White else if (isSelected) accent else colors.ink,
+                            tint = if (isPlaying) Color.White else if (isSelected) colors.accentTextOnTint else colors.ink,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -932,13 +874,13 @@ fun SettingsTab(
             .collect { onScrollCollapsedChange(it) }
     }
 
-    AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.settingsBackdrop)) {
+    AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.background)) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = GlassHeaderMetrics.HorizontalMargin,
-                end = GlassHeaderMetrics.HorizontalMargin,
+                start = 16.dp,
+                end = 16.dp,
                 top = topInsets.contentTopPadding,
                 bottom = topInsets.bottomNavPadding
             ),
@@ -1048,7 +990,7 @@ fun SettingsTab(
                 }
             }
 
-            // 4. Liquid Glass Optics Studio (with custom emerald glass sliders!)
+            // 4. Liquid Glass Optics Studio (with custom glass sliders)
             item(key = "glass_studio") {
                 SettingsGroupCard(title = "Liquid Glass অপটিক্স স্টুডিও") {
                     FlowRow(
@@ -1105,9 +1047,10 @@ private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+            .shadow(2.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.06f), spotColor = Color.Black.copy(alpha = 0.06f))
+            .clip(RoundedCornerShape(16.dp))
             .background(colors.surface)
-            .border(0.75.dp, colors.border, RoundedCornerShape(22.dp))
+            .border(0.75.dp, colors.border, RoundedCornerShape(16.dp))
             .padding(16.dp)
     ) {
         Text(title, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -1137,12 +1080,7 @@ private fun TonalSelectChip(label: String, selected: Boolean, onClick: () -> Uni
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) colors.mintSurface else colors.chipNeutral)
-            .border(
-                width = if (selected) 1.dp else 0.75.dp,
-                color = if (selected) colors.borderActive else colors.border,
-                shape = CircleShape
-            )
+            .background(if (selected) colors.ink else colors.chipNeutral)
             .applePressScale(glassBulge = true, onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
@@ -1150,7 +1088,7 @@ private fun TonalSelectChip(label: String, selected: Boolean, onClick: () -> Uni
         Text(
             text = label,
             style = TextStyle(
-                color = if (selected) colors.accentTextOnTint else colors.ink,
+                color = if (selected) colors.background else colors.ink,
                 fontSize = 12.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -1160,7 +1098,7 @@ private fun TonalSelectChip(label: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
-private fun BreathingEmeraldDot(color: Color) {
+private fun BreathingAccentDot(color: Color) {
     val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "breathDot")
     val haloScale by inf.animateFloat(
         initialValue = 1.0f,
