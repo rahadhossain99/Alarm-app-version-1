@@ -9,6 +9,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -49,9 +51,6 @@ fun <T> iosSpring(duration: Float = 0.42f, bounce: Float = 0.0f): SpringSpec<T> 
     return spring(dampingRatio = damping, stiffness = stiffness)
 }
 
-/**
- * Verified physics presets tuned for iOS 26 tactile feel.
- */
 object AppleMotion {
     fun <T> tabSlide(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 380f)
     fun <T> tabFadeScale(): SpringSpec<T> = spring(dampingRatio = 0.90f, stiffness = 420f)
@@ -123,6 +122,16 @@ fun Modifier.applePressScale(
     }
 }
 
+private class SpringJobHolder {
+    var job: Job? = null
+}
+
+/**
+ * Silky 120fps zero-coroutine iOS UIScrollView rubber-band container:
+ * - Zero coroutine launches during active drag (pure mutableFloatStateOf updated synchronously)
+ * - onPreScroll unwinds rubber band cleanly BEFORE scrolling inner LazyColumn
+ * - graphicsLayer lambda reads visualOffsetPx in Draw phase ONLY (skips Composition & Layout)
+ */
 @Composable
 fun AppleRubberBandContainer(
     modifier: Modifier = Modifier,
@@ -130,25 +139,94 @@ fun AppleRubberBandContainer(
     content: @Composable BoxScope.() -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val visualOffset = remember { Animatable(0f) }
-    var viewportHeight by remember { mutableFloatStateOf(0f) }
+    val springHolder = remember { SpringJobHolder() }
+    var rawOverscroll by remember { mutableFloatStateOf(0f) }
+    var visualOffsetPx by remember { mutableFloatStateOf(0f) }
+    var viewportHeight by remember { mutableFloatStateOf(420f) }
+
+    fun damp(raw: Float): Float {
+        if (raw == 0f || viewportHeight <= 0f) return 0f
+        val absRaw = abs(raw)
+        val damped = (1f - 1f / (absRaw * resistance / viewportHeight + 1f)) * viewportHeight
+        return if (raw > 0f) damped else -damped
+    }
+
+    fun applyRaw(newRaw: Float) {
+        rawOverscroll = newRaw
+        visualOffsetPx = damp(newRaw)
+    }
+
+    fun cancelSpring() {
+        springHolder.job?.cancel()
+        springHolder.job = null
+    }
+
+    fun launchSpringBack(initialVelocity: Float) {
+        if (visualOffsetPx == 0f && rawOverscroll == 0f) return
+        cancelSpring()
+        val start = visualOffsetPx
+        springHolder.job = scope.launch {
+            animate(
+                initialValue = start,
+                targetValue = 0f,
+                initialVelocity = initialVelocity,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = 380f,
+                    visibilityThreshold = 0.5f
+                )
+            ) { value, _ ->
+                visualOffsetPx = value
+                rawOverscroll = 0f
+            }
+            rawOverscroll = 0f
+            visualOffsetPx = 0f
+            springHolder.job = null
+        }
+    }
 
     val connection = remember(resistance) {
         object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y != 0f && viewportHeight > 0f) {
-                    val x = visualOffset.value + available.y
-                    val absX = abs(x)
-                    val dampedMag = (absX * viewportHeight * resistance) / (viewportHeight + resistance * absX)
-                    val damped = if (x < 0f) -dampedMag else dampedMag
-                    scope.launch { visualOffset.snapTo(damped) }
-                    return Offset(0f, available.y)
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+                if (rawOverscroll > 0f && dy < 0f) {
+                    cancelSpring()
+                    val consumed = dy.coerceAtLeast(-rawOverscroll)
+                    applyRaw(rawOverscroll + consumed)
+                    return Offset(0f, consumed)
+                }
+                if (rawOverscroll < 0f && dy > 0f) {
+                    cancelSpring()
+                    val consumed = dy.coerceAtMost(-rawOverscroll)
+                    applyRaw(rawOverscroll + consumed)
+                    return Offset(0f, consumed)
                 }
                 return Offset.Zero
             }
 
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+                cancelSpring()
+                applyRaw(rawOverscroll + dy)
+                return Offset(0f, dy)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (visualOffsetPx != 0f || rawOverscroll != 0f) {
+                    launchSpringBack(available.y * 0.22f)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                visualOffset.animateTo(0f, animationSpec = AppleMotion.puckSnap())
+                if (visualOffsetPx != 0f || rawOverscroll != 0f) {
+                    launchSpringBack(available.y * 0.18f)
+                }
                 return Velocity.Zero
             }
         }
@@ -158,7 +236,7 @@ fun AppleRubberBandContainer(
         modifier = modifier
             .onSizeChanged { viewportHeight = it.height.toFloat().coerceAtLeast(1f) }
             .nestedScroll(connection)
-            .graphicsLayer { translationY = visualOffset.value },
+            .graphicsLayer { translationY = visualOffsetPx },
         content = content
     )
 }

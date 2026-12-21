@@ -43,8 +43,15 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -112,7 +119,26 @@ class MainActivity : ComponentActivity() {
             val alarms = remember {
                 mutableStateListOf<AlarmItem>().apply { addAll(AlarmStore.loadAlarms(context)) }
             }
-            val tones = remember { TonePreviewPlayer.loadDeviceAlarmTones(context) }
+            val tones = remember { TonePreviewPlayer.loadAllTones(context) }
+            val uiScope = rememberCoroutineScope()
+            var feedbackMessage by remember { mutableStateOf<String?>(null) }
+            var canScheduleExact by remember { mutableStateOf(AlarmScheduler.canScheduleExact(context)) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        canScheduleExact = AlarmScheduler.canScheduleExact(context)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+            LaunchedEffect(feedbackMessage) {
+                if (feedbackMessage != null) {
+                    delay(2200L)
+                    feedbackMessage = null
+                }
+            }
             var playingUri by remember { mutableStateOf<String?>(null) }
             var selectedTab by remember { mutableStateOf(AlarmTab.ALARMS) }
             var showEditor by remember { mutableStateOf(false) }
@@ -145,7 +171,11 @@ class MainActivity : ComponentActivity() {
                 val haptics = rememberAppleHaptics(enabled = settings.hapticsEnabled)
                 val backdrop = rememberLayerBackdropState()
                 val topInsets = rememberGlassTopBarInsets()
-                val currentSurface = if (selectedTab == AlarmTab.SETTINGS) colors.settingsBackdrop else colors.background
+                val currentSurface by animateColorAsState(
+                    targetValue = if (selectedTab == AlarmTab.SETTINGS) colors.settingsBackdrop else colors.background,
+                    animationSpec = AppleMotion.cardGlow(),
+                    label = "surfaceColor"
+                )
 
                 CompositionLocalProvider(LocalAppleHaptics provides haptics) {
                     Box(modifier = Modifier.fillMaxSize().background(currentSurface)) {
@@ -178,7 +208,7 @@ class MainActivity : ComponentActivity() {
                                         alarms = alarms,
                                         settings = settings,
                                         topInsets = topInsets,
-                                        canScheduleExact = AlarmScheduler.canScheduleExact(context),
+                                        canScheduleExact = canScheduleExact,
                                         onRequestExactPermission = {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                                 runCatching {
@@ -213,6 +243,7 @@ class MainActivity : ComponentActivity() {
                                             val (t, p) = AlarmFormatters.formatTime12h(item.hour24, item.minute)
                                             val snooze = item.customSnoozeMinutes ?: settings.primarySnoozeMinutes
                                             val dur = item.customRingDurationMinutes ?: settings.ringDurationMinutes
+                                            feedbackMessage = "টেস্ট অ্যালার্ম চালু হচ্ছে: ${item.label}"
                                             sendBroadcast(
                                                 Intent(context, AlarmReceiver::class.java).apply {
                                                     action = AlarmScheduler.ACTION_TRIGGER_ALARM
@@ -261,7 +292,7 @@ class MainActivity : ComponentActivity() {
                                                 playingUri = null
                                             } else {
                                                 playingUri = tone.uriString
-                                                TonePreviewPlayer.playPreview(context, tone.uriString) { playingUri = null }
+                                                TonePreviewPlayer.playPreview(context, tone.uriString, uiScope) { playingUri = null }
                                             }
                                         }
                                     )
@@ -366,9 +397,35 @@ class MainActivity : ComponentActivity() {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    Text("নতুন", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Icon(GlassIcons.Plus, contentDescription = "নতুন অ্যালার্ম", tint = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                                    Text("নতুন", color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 }
+                            }
+                        }
+
+                        // Floating Emerald Glass Feedback Pill
+                        AnimatedVisibility(
+                            visible = feedbackMessage != null,
+                            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.90f, animationSpec = AppleMotion.cardPress()),
+                            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 86.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .shadow(10.dp, CircleShape, ambientColor = colors.accent.copy(alpha = 0.25f))
+                                    .clip(CircleShape)
+                                    .background(colors.mintSurface)
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    text = feedbackMessage ?: "",
+                                    color = colors.accentTextOnTint,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
 
@@ -405,6 +462,7 @@ class MainActivity : ComponentActivity() {
                                     if (idx >= 0) alarms[idx] = saved else alarms.add(0, saved)
                                     AlarmStore.saveAlarms(context, alarms)
                                     AlarmScheduler.scheduleAlarm(context, saved)
+                                    feedbackMessage = "সেভ হয়েছে • ${AlarmFormatters.formatTimeUntilBn(AlarmFormatters.nextTriggerMillis(saved))}"
                                     showEditor = false
                                 },
                                 onDelete = { target ->

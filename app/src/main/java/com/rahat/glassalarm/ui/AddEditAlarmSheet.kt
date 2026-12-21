@@ -123,7 +123,7 @@ fun AddEditAlarmSheet(
                     .width(40.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(colors.separator)
+                    .background(colors.divider)
             )
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -143,14 +143,14 @@ fun AddEditAlarmSheet(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(colors.destructive.copy(alpha = 0.10f))
+                            .background(colors.danger.copy(alpha = 0.10f))
                             .applePressScale(onClick = {
                                 haptics.impactMedium()
                                 onDelete(editingAlarm)
                             }),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(GlassIcons.Trash, contentDescription = "মুছুন", tint = colors.destructive, modifier = Modifier.size(19.dp))
+                        Icon(GlassIcons.Trash, contentDescription = "মুছুন", tint = colors.danger, modifier = Modifier.size(19.dp))
                     }
                 }
             }
@@ -211,8 +211,8 @@ fun AddEditAlarmSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surfaceSubtle)
-                    .border(0.75.dp, colors.separator, RoundedCornerShape(16.dp))
+                    .background(colors.chipNeutral)
+                    .border(0.75.dp, colors.divider, RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 BasicTextField(

@@ -4,14 +4,10 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -20,6 +16,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -37,10 +34,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-@Stable
+/**
+ * Uses plain @Volatile JVM fields so updating inside drawWithContent NEVER triggers
+ * Compose snapshot invalidation / recomposition loops!
+ */
 class LayerBackdropState(val layer: GraphicsLayer) {
-    var originInWindow: Offset by mutableStateOf(Offset.Zero)
-    var isReady: Boolean by mutableStateOf(false)
+    @Volatile var originInWindow: Offset = Offset.Zero
+    @Volatile var isReady: Boolean = false
+    @Volatile var recordedWidth: Int = 0
+    @Volatile var recordedHeight: Int = 0
 }
 
 @Composable
@@ -49,20 +51,22 @@ fun rememberLayerBackdropState(): LayerBackdropState {
     return remember(layer) { LayerBackdropState(layer) }
 }
 
-/**
- * Attach ONLY to the sibling content container BEHIND floating glass overlays.
- */
-fun Modifier.recordBackdrop(state: LayerBackdropState): Modifier = this
+fun Modifier.recordBackdrop(
+    state: LayerBackdropState,
+    shouldRecord: () -> Boolean = { true }
+): Modifier = this
     .onGloballyPositioned { coords ->
         state.originInWindow = coords.positionInWindow()
     }
     .drawWithContent {
         val w = size.width.roundToInt()
         val h = size.height.roundToInt()
-        if (w > 0 && h > 0) {
+        if (w > 0 && h > 0 && shouldRecord()) {
             state.layer.record(size = IntSize(w, h)) {
                 this@drawWithContent.drawContent()
             }
+            state.recordedWidth = w
+            state.recordedHeight = h
             state.isReady = true
             drawLayer(state.layer)
         } else {
@@ -70,14 +74,22 @@ fun Modifier.recordBackdrop(state: LayerBackdropState): Modifier = this
         }
     }
 
+private class GlassCacheHolder {
+    var selfPos: Offset = Offset.Zero
+    var lastW: Int = -1
+    var lastH: Int = -1
+    var lastBlurKey: Int = -1
+    var lastRefractKey: Int = -1
+    var lastDark: Boolean = false
+    var lastTier: GlassRenderTier? = null
+    var cachedEffect: ComposeRenderEffect? = null
+}
+
 /**
- * True 6-layer iOS 26 Liquid Glass modifier:
- * 1. Soft emerald-neutral ambient contact shadow
- * 2. Frosted + saturation-boosted + SDF-refracted backdrop sample (API 31+/33+)
- * 3. Directional vertical glass sheen gradient (never flat washed-out white!)
- * 4. API 26–30 frosted body fallback
- * 5. Hairline inner refraction groove
- * 6. Directional top-left / bottom-right crisp specular highlight rim
+ * Zero-allocation 6-layer iOS 26 Liquid Glass modifier:
+ * - Caches Path, Brushes, and RenderEffect outside onDrawBehind
+ * - Uses plain holder object for window position (zero recomposition)
+ * - Luminous rim in BOTH light (#FFFFFF) and dark (#0B0F0D) mode
  */
 fun Modifier.appleLiquidGlass(
     backdrop: LayerBackdropState,
@@ -93,7 +105,7 @@ fun Modifier.appleLiquidGlass(
     val density = LocalDensity.current
     val tier = remember(context, config.style) { resolveGlassRenderTier(context, config.style) }
     val samplerLayer = rememberGraphicsLayer()
-    var selfPosInWindow by remember { mutableStateOf(Offset.Zero) }
+    val holder = remember { GlassCacheHolder() }
     val runtimeShader: RuntimeShader? = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { createLiquidGlassShader() }.getOrNull()
@@ -101,114 +113,138 @@ fun Modifier.appleLiquidGlass(
     }
 
     val blurPx = with(density) { (blurRadiusOverride ?: config.blurRadiusDp.dp).toPx() }
+    val quantizedBlur = ((blurPx * 2f).roundToInt() / 2f).coerceAtLeast(1f)
     val cornerPx = with(density) { cornerRadius.toPx() }
     val elevationPx = with(density) { shadowElevation.toPx() }
     val refractionPx = (config.refractionPercent / 100f) * 20f
+    val isDark = !colors.isLight
 
     this
         .onGloballyPositioned { coords ->
-            selfPosInWindow = coords.positionInWindow()
+            holder.selfPos = coords.positionInWindow()
         }
         .graphicsLayer {
             shape = RoundedCornerShape(cornerRadius)
             clip = false
             this.shadowElevation = elevationPx
-            ambientShadowColor = if (colors.isLight) Color(0xFF0A2E1A).copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.50f)
-            spotShadowColor = if (colors.isLight) Color(0xFF102A1E).copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.62f)
+            ambientShadowColor = if (colors.isLight) Color(0xFF0A2E1A).copy(alpha = 0.14f)
+                else colors.accent.copy(alpha = 0.10f)
+            spotShadowColor = if (colors.isLight) Color(0xFF102A1E).copy(alpha = 0.18f)
+                else Color.Black.copy(alpha = 0.65f)
         }
-        .drawBehind {
-            if (size.width <= 1f || size.height <= 1f) return@drawBehind
+        .drawWithCache {
+            val w = size.width
+            val h = size.height
             val r = cornerPx.coerceAtMost(size.minDimension / 2f)
             val clipPath = Path().apply {
-                addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+                addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(r, r)))
             }
-
-            clipPath(clipPath) {
-                val canUseHardware = backdrop.isReady &&
-                    backdrop.layer.size.width > 0 &&
-                    backdrop.layer.size.height > 0 &&
-                    (tier == GlassRenderTier.LIQUID_AGSL || tier == GlassRenderTier.BLUR_RENDER_EFFECT) &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-                if (canUseHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val intSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
-                    val relX = backdrop.originInWindow.x - selfPosInWindow.x
-                    val relY = backdrop.originInWindow.y - selfPosInWindow.y
-                    samplerLayer.renderEffect = buildBackdropRenderEffect(
-                        blurPx = blurPx,
-                        saturation = config.saturation,
-                        shader = runtimeShader,
-                        widthPx = size.width,
-                        heightPx = size.height,
-                        cornerRadiusPx = r,
-                        refractionPx = refractionPx,
-                        dispersion = config.dispersion,
-                        bevelPx = config.bevelPx,
-                        isDark = !colors.isLight,
-                        enableRefraction = (tier == GlassRenderTier.LIQUID_AGSL)
-                    ).asComposeRenderEffect()
-                    samplerLayer.record(size = intSize) {
-                        translate(left = relX, top = relY) {
-                            drawLayer(backdrop.layer)
-                        }
-                    }
-                    drawLayer(samplerLayer)
-                } else {
-                    drawRect(
-                        color = if (colors.isLight) Color.White.copy(alpha = 0.78f)
-                        else Color(0xFF141C18).copy(alpha = 0.80f)
-                    )
-                }
-
-                // Layer 3: Subtle vertical glass sheen (never flat white washout)
-                val sheenBrush = if (colors.isLight) {
-                    Brush.verticalGradient(
-                        0.00f to Color.White.copy(alpha = 0.54f * sheenMultiplier),
-                        0.38f to Color.White.copy(alpha = 0.18f * sheenMultiplier),
-                        0.72f to Color(0xFFEFF7F0).copy(alpha = 0.16f * sheenMultiplier),
-                        1.00f to Color.White.copy(alpha = 0.36f * sheenMultiplier)
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        0.00f to Color.White.copy(alpha = 0.22f * sheenMultiplier),
-                        0.45f to Color.White.copy(alpha = 0.08f * sheenMultiplier),
-                        1.00f to Color(0xFF0A1410).copy(alpha = 0.30f * sheenMultiplier)
-                    )
-                }
-                drawRect(brush = sheenBrush)
-
-                // Layer 5: Hairline inner refraction groove
-                val innerInset = 1.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = if (colors.isLight) 0.78f else 0.26f),
-                        0.5f to Color.Transparent,
-                        1.0f to colors.accent.copy(alpha = if (colors.isLight) 0.10f else 0.12f)
-                    ),
-                    topLeft = Offset(innerInset, innerInset),
-                    size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
-                    cornerRadius = CornerRadius((r - innerInset).coerceAtLeast(0f)),
-                    style = Stroke(width = 0.8.dp.toPx())
+            val sheenBrush = if (colors.isLight) {
+                Brush.verticalGradient(
+                    0.00f to Color.White.copy(alpha = 0.52f * sheenMultiplier),
+                    0.38f to Color.White.copy(alpha = 0.18f * sheenMultiplier),
+                    0.72f to Color(0xFFEFF7F0).copy(alpha = 0.15f * sheenMultiplier),
+                    1.00f to Color.White.copy(alpha = 0.34f * sheenMultiplier)
+                )
+            } else {
+                Brush.verticalGradient(
+                    0.00f to Color.White.copy(alpha = 0.24f * sheenMultiplier),
+                    0.45f to Color.White.copy(alpha = 0.08f * sheenMultiplier),
+                    1.00f to Color(0xFF0A1410).copy(alpha = 0.28f * sheenMultiplier)
                 )
             }
-
-            // Layer 6: Directional top-left / bottom-right crisp specular highlight rim
-            val rimStroke = 1.15.dp.toPx()
+            val innerInset = 1.dp.toPx()
+            val innerSize = Size((w - innerInset * 2f).coerceAtLeast(0f), (h - innerInset * 2f).coerceAtLeast(0f))
+            val innerCorner = CornerRadius((r - innerInset).coerceAtLeast(0f))
+            val innerStroke = Stroke(width = 0.8.dp.toPx())
+            val innerBrush = Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (colors.isLight) 0.80f else 0.36f),
+                0.5f to Color.Transparent,
+                1.0f to colors.accent.copy(alpha = if (colors.isLight) 0.12f else 0.18f)
+            )
+            val rimStrokeWidth = 1.15.dp.toPx()
+            val rimStroke = Stroke(width = rimStrokeWidth)
+            val rimSize = Size((w - rimStrokeWidth).coerceAtLeast(0f), (h - rimStrokeWidth).coerceAtLeast(0f))
             val rimBrush = Brush.linearGradient(
-                0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.96f else 0.65f) * rimMultiplier),
-                0.28f to Color.White.copy(alpha = (if (colors.isLight) 0.36f else 0.18f) * rimMultiplier),
+                0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.96f else 0.78f) * rimMultiplier),
+                0.28f to Color.White.copy(alpha = (if (colors.isLight) 0.34f else 0.24f) * rimMultiplier),
                 0.55f to (if (colors.isLight) Color(0xFF1B3B2B) else Color.Black).copy(alpha = 0.12f * rimMultiplier),
-                0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.44f else 0.20f) * rimMultiplier),
-                1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.86f else 0.52f) * rimMultiplier),
+                0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.42f else 0.28f) * rimMultiplier),
+                1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.86f else 0.68f) * rimMultiplier),
                 start = Offset(0f, 0f),
-                end = Offset(size.width, size.height)
+                end = Offset(w, h)
             )
-            drawRoundRect(
-                brush = rimBrush,
-                topLeft = Offset(rimStroke / 2f, rimStroke / 2f),
-                size = Size(size.width - rimStroke, size.height - rimStroke),
-                cornerRadius = CornerRadius(r),
-                style = Stroke(width = rimStroke)
-            )
+            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.78f) else Color(0xFF141C18).copy(alpha = 0.80f)
+
+            onDrawBehind {
+                if (w <= 1f || h <= 1f) return@onDrawBehind
+                val intW = w.roundToInt().coerceAtLeast(1)
+                val intH = h.roundToInt().coerceAtLeast(1)
+
+                clipPath(clipPath) {
+                    val canUseHardware = backdrop.isReady &&
+                        backdrop.recordedWidth > 0 &&
+                        backdrop.recordedHeight > 0 &&
+                        (tier == GlassRenderTier.LIQUID_AGSL || tier == GlassRenderTier.BLUR_RENDER_EFFECT) &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+                    if (canUseHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val blurKey = (quantizedBlur * 10f).roundToInt()
+                        val refractKey = (refractionPx * 10f).roundToInt()
+                        if (holder.cachedEffect == null || holder.lastW != intW || holder.lastH != intH ||
+                            holder.lastBlurKey != blurKey || holder.lastRefractKey != refractKey ||
+                            holder.lastDark != isDark || holder.lastTier != tier
+                        ) {
+                            holder.cachedEffect = buildBackdropRenderEffect(
+                                blurPx = quantizedBlur,
+                                saturation = config.saturation,
+                                shader = runtimeShader,
+                                widthPx = w,
+                                heightPx = h,
+                                cornerRadiusPx = r,
+                                refractionPx = refractionPx,
+                                dispersion = config.dispersion,
+                                bevelPx = config.bevelPx,
+                                isDark = isDark,
+                                enableRefraction = (tier == GlassRenderTier.LIQUID_AGSL)
+                            ).asComposeRenderEffect()
+                            holder.lastW = intW
+                            holder.lastH = intH
+                            holder.lastBlurKey = blurKey
+                            holder.lastRefractKey = refractKey
+                            holder.lastDark = isDark
+                            holder.lastTier = tier
+                        }
+                        samplerLayer.renderEffect = holder.cachedEffect
+                        val relX = backdrop.originInWindow.x - holder.selfPos.x
+                        val relY = backdrop.originInWindow.y - holder.selfPos.y
+                        samplerLayer.record(size = IntSize(intW, intH)) {
+                            translate(left = relX, top = relY) {
+                                drawLayer(backdrop.layer)
+                            }
+                        }
+                        drawLayer(samplerLayer)
+                    } else {
+                        drawRect(color = fallbackColor)
+                    }
+
+                    drawRect(brush = sheenBrush)
+                    drawRoundRect(
+                        brush = innerBrush,
+                        topLeft = Offset(innerInset, innerInset),
+                        size = innerSize,
+                        cornerRadius = innerCorner,
+                        style = innerStroke
+                    )
+                }
+
+                drawRoundRect(
+                    brush = rimBrush,
+                    topLeft = Offset(rimStrokeWidth / 2f, rimStrokeWidth / 2f),
+                    size = rimSize,
+                    cornerRadius = CornerRadius(r),
+                    style = rimStroke
+                )
+            }
         }
 }

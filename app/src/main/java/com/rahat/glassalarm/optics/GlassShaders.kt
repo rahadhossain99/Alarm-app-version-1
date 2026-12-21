@@ -93,9 +93,10 @@ half4 main(float2 fragCoord) {
     float2 lightDir = normalize(float2(-0.65, -0.76));
     float specTop = pow(max(dot(n, lightDir), 0.0), 3.0) * edgeMask;
     float specBot = pow(max(dot(n, -lightDir), 0.0), 5.0) * edgeMask * 0.55;
-    float rimGlow = (specTop * 0.40 + specBot * 0.25) * (isDark > 0.5 ? 0.85 : 1.0);
+    float rimGlow = (specTop * 0.42 + specBot * 0.28) * (isDark > 0.5 ? 1.15 : 0.90);
 
-    rgb += half3(rimGlow);
+    float botShade = (isDark < 0.5) ? (pow(max(dot(n, -lightDir), 0.0), 2.5) * edgeMask * 0.055) : 0.0;
+    rgb += half3(rimGlow - botShade);
     return half4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 """

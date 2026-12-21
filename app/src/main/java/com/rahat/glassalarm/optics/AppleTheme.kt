@@ -69,7 +69,7 @@ private val DarkAppleColors = AppleColors(
     accent = Color(0xFF00E676),
     accentTextOnTint = Color(0xFF69F0AE),
     puck = Color(0xFF1A3A27),
-    sliderInactiveTrack = Color(0xFF243029),
+    sliderInactiveTrack = Color(0xFF2E3D35),
     danger = Color(0xFFFF5252)
 )
 

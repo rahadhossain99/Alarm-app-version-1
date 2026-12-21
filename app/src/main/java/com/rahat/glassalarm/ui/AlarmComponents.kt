@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -217,31 +218,36 @@ fun GlassEmeraldSlider(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(48.dp)
             .pointerInput(valueRange) {
+                val thumbPxHalf = 11.dp.toPx()
+                fun updateAt(x: Float) {
+                    val usable = (size.width.toFloat() - thumbPxHalf * 2f).coerceAtLeast(1f)
+                    val frac = ((x - thumbPxHalf) / usable).coerceIn(0f, 1f)
+                    val mapped = valueRange.start + frac * span
+                    val step = mapped.roundToInt()
+                    if (step != lastStep) {
+                        lastStep = step
+                        haptics.tick()
+                    }
+                    onValueChange(mapped)
+                }
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    isDragging = true
-                    fun updateAt(x: Float) {
-                        val frac = (x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        val mapped = valueRange.start + frac * span
-                        val step = mapped.roundToInt()
-                        if (step != lastStep) {
-                            lastStep = step
-                            haptics.tick()
-                        }
-                        onValueChange(mapped)
-                    }
-                    updateAt(down.position.x)
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            isDragging = false
-                            break
-                        }
+                    val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
                         change.consume()
+                        isDragging = true
                         updateAt(change.position.x)
+                    }
+                    if (dragStart != null) {
+                        horizontalDrag(dragStart.id) { change ->
+                            change.consume()
+                            updateAt(change.position.x)
+                        }
+                        isDragging = false
+                    } else {
+                        // Quick tap without vertical scroll
+                        updateAt(down.position.x)
                     }
                 }
             },
@@ -356,11 +362,16 @@ fun FloatingGlassBottomBar(
         )
         activeLift = liftProgress
 
+        var lastTabWidthPx by remember { mutableFloatStateOf(tabWidthPx) }
         LaunchedEffect(selectedIndex, tabWidthPx, isDraggingOrPressed) {
-            if (!isDraggingOrPressed) {
+            if (isDraggingOrPressed) return@LaunchedEffect
+            if (lastTabWidthPx != tabWidthPx) {
+                lastTabWidthPx = tabWidthPx
+                puckOffsetPx.snapTo(selectedIndex * tabWidthPx)
+            } else {
                 puckOffsetPx.animateTo(selectedIndex * tabWidthPx, AppleMotion.puckSnap())
-                lastHapticTab = selectedIndex
             }
+            lastHapticTab = selectedIndex
         }
 
         // Gesture Host: supports BOTH crisp tap AND continuous liquid drag with fling momentum
@@ -467,7 +478,8 @@ fun FloatingGlassBottomBar(
                         // Resting: soft mint pill. Lifted/dragging: translucent glass lens with bright rim!
                         val restFill = if (colors.isLight) colors.mintSurface else colors.puck
                         val liftAlpha = 0.50f * activeLift
-                        drawRect(color = restFill.copy(alpha = (1f - liftAlpha).coerceIn(0.45f, 1f)))
+                        val baseAlpha = if (colors.isLight) 0.78f else 0.72f
+                        drawRect(color = restFill.copy(alpha = (baseAlpha - 0.30f * activeLift).coerceIn(0.42f, 0.85f)))
                         if (activeLift > 0.02f) {
                             drawRect(
                                 brush = Brush.verticalGradient(

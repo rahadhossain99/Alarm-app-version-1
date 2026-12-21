@@ -119,4 +119,21 @@ object GlassIcons {
             }
         }.build()
     }
+
+    val SnoozeClock: ImageVector by lazy {
+        ImageVector.Builder("SnoozeClock", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 20f); arcTo(7f, 7f, 0f, true, true, 12f, 6f)
+                arcTo(7f, 7f, 0f, true, true, 12f, 20f)
+                moveTo(12f, 9f); lineTo(12f, 13f); lineTo(14.8f, 14.6f)
+                moveTo(5f, 3f); lineTo(2.5f, 5.5f)
+                moveTo(19f, 3f); lineTo(21.5f, 5.5f)
+            }
+        }.build()
+    }
 }

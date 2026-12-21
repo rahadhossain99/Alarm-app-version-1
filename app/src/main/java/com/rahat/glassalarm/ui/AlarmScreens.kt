@@ -42,8 +42,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -315,16 +319,17 @@ private fun SwipeableAlarmCard(
 
     Box(modifier = modifier.fillMaxWidth()) {
         // Revealed Delete Action Pill on left swipe
-        val revealProgress = (-offsetX.value / maxRevealPx).coerceIn(0f, 1f)
-        if (revealProgress > 0.05f) {
+        val showDelete by remember(maxRevealPx) { derivedStateOf { (-offsetX.value / maxRevealPx) > 0.05f } }
+        if (showDelete) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 6.dp)
                     .graphicsLayer {
-                        scaleX = 0.65f + 0.35f * revealProgress
-                        scaleY = 0.65f + 0.35f * revealProgress
-                        alpha = revealProgress
+                        val p = (-offsetX.value / maxRevealPx).coerceIn(0f, 1f)
+                        scaleX = 0.65f + 0.35f * p
+                        scaleY = 0.65f + 0.35f * p
+                        alpha = p
                     }
                     .size(56.dp)
                     .clip(CircleShape)
@@ -496,6 +501,7 @@ private fun SwipeableAlarmCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SoundsTab(
     tones: List<ToneOption>,
@@ -506,6 +512,15 @@ fun SoundsTab(
 ) {
     val colors = LocalAppleColors.current
     val haptics = LocalAppleHaptics.current
+    var selectedCategory by remember { mutableStateOf(com.rahat.glassalarm.engine.ToneCategory.ALL) }
+
+    val activeTone = remember(tones, selectedUri) {
+        tones.firstOrNull { it.uriString == selectedUri } ?: tones.firstOrNull()
+    }
+    val filteredTones = remember(tones, selectedCategory) {
+        if (selectedCategory == com.rahat.glassalarm.engine.ToneCategory.ALL) tones
+        else tones.filter { it.category == selectedCategory }
+    }
 
     AppleRubberBandContainer(modifier = Modifier.fillMaxSize().background(colors.background)) {
         LazyColumn(
@@ -516,59 +531,314 @@ fun SoundsTab(
                 top = topInsets.contentTopPadding,
                 bottom = topInsets.bottomNavPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "sound_intro") {
-                Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                    Text("অ্যালার্ম সাউন্ড", color = colors.ink, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "যেকোনো টোনে ট্যাপ করলেই সিলেক্ট হবে এবং অ্যালার্ম ভলিউমে (STREAM_ALARM) বাজবে।",
-                        color = colors.secondary,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
-                    )
+            // Hero "বর্তমান অ্যালার্ম টোন" Glass Card with Live Animated Equalizer!
+            if (activeTone != null) {
+                item(key = "hero_tone") {
+                    val accent = Color(activeTone.accentHex)
+                    val isHeroPlaying = playingUri == activeTone.uriString
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        accent.copy(alpha = if (colors.isLight) 0.16f else 0.22f),
+                                        if (colors.isLight) colors.mintSurface else colors.surface
+                                    )
+                                )
+                            )
+                            .border(
+                                1.dp,
+                                accent.copy(alpha = if (isHeroPlaying) 0.65f else 0.28f),
+                                RoundedCornerShape(26.dp)
+                            )
+                            .applePressScale(glassBulge = true, onClick = {
+                                haptics.impactMedium()
+                                onSelectAndTogglePlay(activeTone)
+                            })
+                            .padding(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .shadow(8.dp, CircleShape, ambientColor = accent.copy(alpha = 0.35f))
+                                        .clip(CircleShape)
+                                        .background(accent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isHeroPlaying) {
+                                        LiveEqualizerBars(color = Color.White, barCount = 4, heightDp = 20)
+                                    } else {
+                                        Icon(GlassIcons.MusicTone, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        "বর্তমান অ্যালার্ম টোন",
+                                        color = colors.secondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        activeTone.title,
+                                        color = colors.ink,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        activeTone.subtitle,
+                                        color = colors.secondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isHeroPlaying) accent else colors.surface)
+                                    .border(0.8.dp, if (isHeroPlaying) accent else colors.border, CircleShape)
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Icon(
+                                        if (isHeroPlaying) GlassIcons.Stop else GlassIcons.Play,
+                                        contentDescription = null,
+                                        tint = if (isHeroPlaying) Color.White else colors.ink,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        if (isHeroPlaying) "থামান" else "শুনুন",
+                                        style = TextStyle(
+                                            color = if (isHeroPlaying) Color.White else colors.ink,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surface.copy(alpha = 0.72f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    activeTone.category.labelBn,
+                                    color = colors.ink,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.surface.copy(alpha = 0.72f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    if (activeTone.isBuiltIn) "অফলাইন স্টুডিও • ${activeTone.durationLabel}" else activeTone.durationLabel,
+                                    color = colors.secondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            items(tones, key = { it.uriString.ifBlank { it.title } }) { tone ->
-                val isSelected = tone.uriString == selectedUri || (selectedUri.isBlank() && tone == tones.firstOrNull())
+
+            // Smooth Category Filter Pills
+            item(key = "tone_categories") {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                ) {
+                    com.rahat.glassalarm.engine.ToneCategory.entries.forEach { cat ->
+                        TonalSelectChip(
+                            label = cat.labelBn,
+                            selected = selectedCategory == cat,
+                            onClick = {
+                                haptics.tick()
+                                selectedCategory = cat
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Tone Cards with pastel mood badges & live equalizer wave!
+            items(filteredTones, key = { it.uriString.ifBlank { it.title } }) { tone ->
+                val isSelected = tone.uriString == selectedUri
                 val isPlaying = playingUri == tone.uriString
+                val accent = Color(tone.accentHex)
+                val badgeBg = Color(tone.badgeBgHex)
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (isSelected) colors.mintSurface else colors.surface)
-                        .border(if (isSelected) 1.dp else 0.75.dp, if (isSelected) colors.borderActive else colors.border, RoundedCornerShape(20.dp))
+                        .animateItem(
+                            fadeInSpec = tween(200),
+                            placementSpec = AppleMotion.cardReorder(),
+                            fadeOutSpec = tween(120)
+                        )
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            if (isSelected) accent.copy(alpha = if (colors.isLight) 0.11f else 0.18f)
+                            else colors.surface
+                        )
+                        .border(
+                            width = if (isSelected) 1.2.dp else 0.75.dp,
+                            color = if (isSelected) accent.copy(alpha = 0.60f) else colors.border,
+                            shape = RoundedCornerShape(22.dp)
+                        )
                         .applePressScale(glassBulge = true, onClick = {
                             haptics.tick()
                             onSelectAndTogglePlay(tone)
                         })
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(tone.title, color = colors.ink, fontSize = 15.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium)
-                        Spacer(Modifier.height(2.dp))
-                        Text(tone.subtitle, color = colors.secondary, fontSize = 12.sp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isPlaying) accent else badgeBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isPlaying) {
+                                LiveEqualizerBars(color = Color.White, barCount = 3, heightDp = 16)
+                            } else {
+                                Icon(
+                                    imageVector = if (tone.isBuiltIn) GlassIcons.Bell else GlassIcons.MusicTone,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    tone.title,
+                                    color = colors.ink,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (tone.isBuiltIn) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(badgeBg)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            tone.category.labelBn,
+                                            color = accent,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "${tone.subtitle} • ${tone.durationLabel}",
+                                color = colors.secondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(if (isPlaying) colors.accent else if (isSelected) colors.surface else colors.chipNeutral),
+                            .background(if (isPlaying) accent else if (isSelected) colors.surface else colors.chipNeutral)
+                            .border(0.8.dp, if (isSelected) accent.copy(alpha = 0.4f) else colors.border, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isPlaying) GlassIcons.Stop else GlassIcons.Play,
                             contentDescription = if (isPlaying) "থামান" else "বাজান",
-                            tint = if (isPlaying) Color.White else if (isSelected) colors.accentTextOnTint else colors.ink,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (isPlaying) Color.White else if (isSelected) accent else colors.ink,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveEqualizerBars(color: Color, barCount: Int = 3, heightDp: Int = 18) {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "eq")
+    val factors = (0 until barCount).map { idx ->
+        inf.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1.0f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(durationMillis = 360 + idx * 110),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "bar$idx"
+        )
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(heightDp.dp)
+    ) {
+        factors.forEach { f ->
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(heightDp.dp)
+                    .graphicsLayer { scaleY = f.value }
+                    .clip(CircleShape)
+                    .background(color)
+            )
         }
     }
 }

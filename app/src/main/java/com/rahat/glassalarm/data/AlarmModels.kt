@@ -2,6 +2,8 @@ package com.rahat.glassalarm.data
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import com.rahat.glassalarm.engine.AlarmToneCatalog
+import com.rahat.glassalarm.engine.ToneCategory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -29,8 +31,8 @@ data class AlarmSettings(
     val primarySnoozeMinutes: Int = 30,
     val gradualVolume: Boolean = true,
     val powerButtonAction: PowerButtonAction = PowerButtonAction.SNOOZE,
-    val selectedRingtoneUri: String = "",
-    val selectedRingtoneTitle: String = "ডিফল্ট অ্যালার্ম টোন",
+    val selectedRingtoneUri: String = AlarmToneCatalog.defaultTone.uriString,
+    val selectedRingtoneTitle: String = AlarmToneCatalog.defaultTone.titleBn,
     val hapticsEnabled: Boolean = true,
     val darkTheme: Boolean = false
 )
@@ -51,7 +53,12 @@ enum class AlarmTab(val labelBn: String) {
 data class ToneOption(
     val title: String,
     val uriString: String,
-    val subtitle: String
+    val subtitle: String,
+    val category: ToneCategory = ToneCategory.MELODY,
+    val durationLabel: String = "লুপ",
+    val accentHex: Long = 0xFF00C853,
+    val badgeBgHex: Long = 0x2200C853,
+    val isBuiltIn: Boolean = false
 )
 
 object AlarmFormatters {
@@ -231,8 +238,8 @@ object AlarmStore {
                 primarySnoozeMinutes = o.optInt("primarySnooze", 30).coerceIn(5, 120),
                 gradualVolume = o.optBoolean("gradualVolume", true),
                 powerButtonAction = pb,
-                selectedRingtoneUri = o.optString("ringtoneUri", ""),
-                selectedRingtoneTitle = o.optString("ringtoneTitle", "ডিফল্ট অ্যালার্ম টোন"),
+                selectedRingtoneUri = o.optString("ringtoneUri", AlarmToneCatalog.defaultTone.uriString),
+                selectedRingtoneTitle = o.optString("ringtoneTitle", AlarmToneCatalog.defaultTone.titleBn),
                 hapticsEnabled = o.optBoolean("haptics", true),
                 darkTheme = o.optBoolean("darkTheme", false)
             )

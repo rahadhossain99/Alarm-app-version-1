@@ -12,20 +12,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -76,6 +71,10 @@ fun rememberGlassTopBarInsets(): TopBarInsets {
     )
 }
 
+private class EdgePosHolder {
+    var selfPos: Offset = Offset.Zero
+}
+
 @Composable
 fun TopFadeBlur(
     backdrop: LayerBackdropState,
@@ -89,7 +88,7 @@ fun TopFadeBlur(
     val density = LocalDensity.current
     val tier = remember(context, config.style) { resolveGlassRenderTier(context, config.style) }
     val blurLayer: GraphicsLayer = rememberGraphicsLayer()
-    var selfPositionInWindow by remember { mutableStateOf(Offset.Zero) }
+    val posHolder = remember { EdgePosHolder() }
 
     val totalHeight = topInsets.topFadeHeight
     val statusStop = (topInsets.statusBarTop / totalHeight).coerceIn(0f, 1f)
@@ -97,9 +96,17 @@ fun TopFadeBlur(
         .coerceIn(statusStop, 1f)
     val pillBottomStop = (topInsets.headerBottom / totalHeight).coerceIn(pillMidStop, 1f)
 
-    val statusAlpha = if (isDark) 0.94f else 0.97f
-    val pillMidAlpha = if (isDark) 0.78f else 0.85f
-    val pillBottomAlpha = if (isDark) 0.42f else 0.48f
+    // Luminous scrim calibration: opaque enough for status bar icons, translucent enough for real blur!
+    val statusAlpha = if (isDark) 0.90f else 0.94f
+    val pillMidAlpha = if (isDark) 0.62f else 0.70f
+    val pillBottomAlpha = if (isDark) 0.26f else 0.32f
+
+    val quantizedScrollBlur = ((config.scrollBlurRadiusDp * 2f).roundToInt() / 2f).coerceAtLeast(1f)
+    val cachedBlurEffect = remember(quantizedScrollBlur, density.density) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            buildScrollBlurRenderEffect(quantizedScrollBlur, density.density).asComposeRenderEffect()
+        } else null
+    }
 
     val scrimBrush = remember(surfaceColor, statusStop, pillMidStop, pillBottomStop, isDark) {
         Brush.verticalGradient(
@@ -122,58 +129,57 @@ fun TopFadeBlur(
         modifier = modifier
             .fillMaxWidth()
             .height(totalHeight)
-            .onGloballyPositioned { coords -> selfPositionInWindow = coords.positionInWindow() }
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawBehind {
-                if (size.width <= 1f || size.height <= 1f) return@drawBehind
-                val useHardwareBlur =
-                    backdrop.isReady &&
-                        backdrop.layer.size.width > 0 &&
-                        (tier == GlassRenderTier.LIQUID_AGSL || tier == GlassRenderTier.BLUR_RENDER_EFFECT) &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            .onGloballyPositioned { coords -> posHolder.selfPos = coords.positionInWindow() }
+            .drawWithCache {
+                onDrawBehind {
+                    if (size.width <= 1f || size.height <= 1f) return@onDrawBehind
+                    val useHardwareBlur =
+                        backdrop.isReady &&
+                            backdrop.recordedWidth > 0 &&
+                            cachedBlurEffect != null &&
+                            (tier == GlassRenderTier.LIQUID_AGSL || tier == GlassRenderTier.BLUR_RENDER_EFFECT) &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-                if (useHardwareBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val intSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
-                    blurLayer.renderEffect = buildScrollBlurRenderEffect(config.scrollBlurRadiusDp, density.density).asComposeRenderEffect()
-                    val delta = backdrop.originInWindow - selfPositionInWindow
-                    blurLayer.record(size = intSize) {
-                        translate(left = delta.x, top = delta.y) {
-                            drawLayer(backdrop.layer)
+                    if (useHardwareBlur) {
+                        val intSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
+                        blurLayer.renderEffect = cachedBlurEffect
+                        val delta = backdrop.originInWindow - posHolder.selfPos
+                        blurLayer.record(size = intSize) {
+                            translate(left = delta.x, top = delta.y) {
+                                drawLayer(backdrop.layer)
+                            }
                         }
+                        drawLayer(blurLayer)
+                        drawRect(brush = scrimBrush, size = size)
+                        drawRect(brush = maskBrush, size = size, blendMode = BlendMode.DstIn)
+                    } else {
+                        drawRect(brush = scrimBrush, size = size)
                     }
-                    drawLayer(blurLayer)
-                    drawRect(brush = scrimBrush, size = size)
-                    drawRect(brush = maskBrush, size = size, blendMode = BlendMode.DstIn)
-                } else {
-                    drawRect(brush = scrimBrush, size = size)
                 }
             }
     )
 }
 
-/**
- * Calibrated subtle fade so mint/emerald cards stay softly visible underneath FloatingGlassBottomBar
- * for genuine real-time optical refraction as the user scrolls!
- */
 @Composable
 fun BottomFadeBlur(
     surfaceColor: Color,
     modifier: Modifier = Modifier,
     height: Dp = 112.dp
 ) {
+    val brush = remember(surfaceColor) {
+        Brush.verticalGradient(
+            0.00f to Color.Transparent,
+            0.38f to surfaceColor.copy(alpha = 0.10f),
+            0.72f to surfaceColor.copy(alpha = 0.30f),
+            1.00f to surfaceColor.copy(alpha = 0.48f)
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.00f to Color.Transparent,
-                        0.38f to surfaceColor.copy(alpha = 0.10f),
-                        0.72f to surfaceColor.copy(alpha = 0.30f),
-                        1.00f to surfaceColor.copy(alpha = 0.48f)
-                    )
-                )
+            .drawWithCache {
+                onDrawBehind { drawRect(brush = brush) }
             }
     )
 }

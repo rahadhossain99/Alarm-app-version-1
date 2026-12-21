@@ -33,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.FileInputStream
 
 class AlarmRingingService : Service() {
 
@@ -102,6 +103,7 @@ class AlarmRingingService : Service() {
             }
         }
 
+        TonePreviewPlayer.stop()
         val settings = AlarmStore.loadSettings(this)
         currentAlarmId = intent?.getIntExtra(AlarmScheduler.EXTRA_ALARM_ID, -1) ?: -1
         currentLabel = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "অ্যালার্ম"
@@ -112,13 +114,20 @@ class AlarmRingingService : Service() {
         ringStartedAtMs = System.currentTimeMillis()
 
         val notification = buildRingingNotification()
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val baseType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         } else 0
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            AlarmScheduler.canScheduleExact(this)
+        ) {
+            baseType or ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+        } else baseType
 
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        } catch (_: SecurityException) {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, baseType)
+        }
 
         if (!isScreenOffRegistered && settings.powerButtonAction != PowerButtonAction.NONE) {
             ContextCompat.registerReceiver(
@@ -134,7 +143,7 @@ class AlarmRingingService : Service() {
         if (currentVibrate) startVibration()
         scheduleAutoStop()
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun buildRingingNotification(): Notification {
@@ -198,16 +207,25 @@ class AlarmRingingService : Service() {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
-        val candidateUri = if (toneUriStr.isNotBlank()) Uri.parse(toneUriStr) else null
+        val builtIn = AlarmToneCatalog.findBuiltIn(toneUriStr)
+        val builtInWav = builtIn?.let { runCatching { ProceduralToneGenerator.getOrCreateWavFileBlocking(this, it.id) }.getOrNull() }
         val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         val player = MediaPlayer()
+        var preparedOk = false
         runCatching {
             player.setAudioAttributes(audioAttrs)
-            player.setDataSource(this, candidateUri ?: fallbackUri)
+            if (builtInWav != null && builtInWav.exists()) {
+                FileInputStream(builtInWav).use { player.setDataSource(it.fd) }
+            } else if (toneUriStr.isNotBlank() && builtIn == null) {
+                player.setDataSource(this, Uri.parse(toneUriStr))
+            } else {
+                player.setDataSource(this, fallbackUri)
+            }
             player.isLooping = true
             player.prepare()
+            preparedOk = true
         }.onFailure {
             runCatching {
                 player.reset()
@@ -215,13 +233,21 @@ class AlarmRingingService : Service() {
                 player.setDataSource(this, fallbackUri)
                 player.isLooping = true
                 player.prepare()
+                preparedOk = true
             }
+        }
+
+        if (!preparedOk) {
+            runCatching { player.release() }
+            return
         }
 
         mediaPlayer = player
         if (gradual) {
-            player.setVolume(0.18f, 0.18f)
-            player.start()
+            runCatching {
+                player.setVolume(0.18f, 0.18f)
+                player.start()
+            }.onFailure { return }
             volumeRampJob?.cancel()
             volumeRampJob = serviceScope.launch {
                 val steps = 16
