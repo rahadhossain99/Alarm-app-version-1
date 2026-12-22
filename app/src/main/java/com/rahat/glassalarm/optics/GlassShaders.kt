@@ -28,13 +28,13 @@ enum class GlassRenderTier {
 data class AppleGlassConfig(
     val style: GlassStylePreset = GlassStylePreset.LIQUID,
     // Liquid glass is chrome-only (tab bar / header pill / floating controls);
-    // keep it calm: neutral saturation, gentle refraction and dispersion.
-    val blurRadiusDp: Float = 16f,
-    val scrollBlurRadiusDp: Float = 14f,
-    val refractionPercent: Float = 24f,
-    val saturation: Float = 1.0f,
-    val dispersion: Float = 0.01f,
-    val bevelPx: Float = 20f
+    // tuned to iOS 26 material vibrancy with subtle specular edge lensing.
+    val blurRadiusDp: Float = 20f,
+    val scrollBlurRadiusDp: Float = 16f,
+    val refractionPercent: Float = 32f,
+    val saturation: Float = 1.18f,
+    val dispersion: Float = 0.015f,
+    val bevelPx: Float = 22f
 )
 
 fun resolveGlassRenderTier(context: Context, preset: GlassStylePreset): GlassRenderTier {
@@ -122,7 +122,7 @@ fun buildBackdropRenderEffect(
 ): AndroidRenderEffect {
     // Clamp every knob so a stray config can never produce heavy saturation,
     // extreme refraction, or a NaN/Infinity render effect.
-    val safeSaturation = if (saturation.isFinite()) saturation.coerceIn(0.85f, 1.10f) else 1f
+    val safeSaturation = if (saturation.isFinite()) saturation.coerceIn(0.85f, 1.30f) else 1.12f
     val safeRefractionPx = if (refractionPx.isFinite()) refractionPx.coerceIn(0f, 16f) else 0f
     val safeDispersion = if (dispersion.isFinite()) dispersion.coerceIn(0f, 0.05f) else 0f
     val safeBevelPx = if (bevelPx.isFinite()) bevelPx.coerceIn(0f, 48f) else 0f

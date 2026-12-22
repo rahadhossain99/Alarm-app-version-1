@@ -427,24 +427,29 @@ private fun AlarmCard(
     val interactionSource = remember { MutableInteractionSource() }
 
     val (timeText, period) = AlarmFormatters.formatTime12h(alarm.hour24, alarm.minute)
+    val repeatSummary = AlarmFormatters.formatRepeatDaysBn(alarm.repeatDays)
     val skipActive = isSkipActive(alarm, nowMillis)
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = RoundedCornerShape(20.dp)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            // Calm grouped surface; skip-next state gets a quiet orange tint.
+            // Pure Apple inset surface; whisper border only in dark mode or skip-active tint.
             .background(if (skipActive) colors.mintSurface else colors.surface)
-            .border(0.5.dp, if (skipActive) colors.borderActive else colors.border, cardShape)
+            .then(
+                if (skipActive) Modifier.border(0.75.dp, colors.borderActive, cardShape)
+                else if (!colors.isLight) Modifier.border(0.5.dp, colors.border, cardShape)
+                else Modifier
+            )
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClickLabel = "অ্যালার্ম সম্পাদনা করুন",
-                onLongClickLabel = "সম্পাদনা ও মোছার অপশন দেখান",
+                onLongClickLabel = "টেস্ট, বাদ দিন ও মোছার অপশন দেখান",
                 onLongClick = {
                     haptics.impactMedium()
-                    showActions = true
+                    showActions = !showActions
                 },
                 onClick = {
                     if (showActions) showActions = false else onClick()
@@ -455,7 +460,7 @@ private fun AlarmCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -466,35 +471,31 @@ private fun AlarmCard(
                             append(", ")
                             append(formatBengaliClockBn(alarm.hour24, alarm.minute))
                             append(", ")
-                            append(AlarmFormatters.formatRepeatDaysBn(alarm.repeatDays))
+                            append(repeatSummary)
                             append(if (alarm.enabled) ", চালু আছে" else ", বন্ধ আছে")
                             if (skipActive) append(", পরেরবার বাদ যাবে")
                         }
                     }
                 ) {
-                    // Time + AM/PM as ONE single-line text: the period is a
-                    // smaller span of the same string, softWrap is off, and
-                    // the trailing toggle column below has a fixed width, so
-                    // AM/PM can never wrap under the time at large font sizes.
                     Text(
                         text = buildAnnotatedString {
                             append(timeText)
-                            append("  ")
+                            append(" ")
                             withStyle(
                                 SpanStyle(
-                                    color = colors.secondary,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    color = if (alarm.enabled) colors.ink.copy(alpha = 0.72f) else colors.secondary,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Normal,
                                     letterSpacing = 0.sp
                                 )
                             ) { append(period) }
                         },
                         style = TextStyle(
                             color = if (alarm.enabled) colors.ink else colors.secondary,
-                            fontSize = 40.sp,
-                            lineHeight = 52.sp,
+                            fontSize = 46.sp,
+                            lineHeight = 56.sp,
                             fontWeight = FontWeight.Light,
-                            letterSpacing = (-0.8).sp,
+                            letterSpacing = (-1.2).sp,
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
@@ -502,122 +503,63 @@ private fun AlarmCard(
                         softWrap = false,
                         overflow = TextOverflow.Clip
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${alarm.label}, $repeatSummary",
+                        color = if (alarm.enabled) colors.ink.copy(alpha = 0.64f) else colors.secondary,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Quiet status badge ONLY when a skip is actively scheduled.
+                if (alarm.enabled && alarm.repeatDays.isNotEmpty() && skipActive) {
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (alarm.enabled) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accent)
-                            )
-                        }
-                        Text(
-                            text = alarm.label,
-                            color = if (alarm.enabled) colors.ink else colors.secondary,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (alarm.enabled) colors.mintSurface else colors.chipNeutral)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = AlarmFormatters.formatRepeatDaysBn(alarm.repeatDays),
-                            style = TextStyle(
-                                color = if (alarm.enabled) colors.accentTextOnTint else colors.secondary,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // Skip-next-occurrence state / action for repeating alarms.
-                if (alarm.enabled && alarm.repeatDays.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    if (skipActive) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.surface)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "পরেরবার বাদ যাবে",
-                                    style = TextStyle(
-                                        color = colors.accentTextOnTint,
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                                    ),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .clip(CircleShape)
-                                    .applePressScale(onClick = onUndoSkip)
-                                    .semantics(mergeDescendants = true) {
-                                        role = Role.Button
-                                        contentDescription = "বাদ দেওয়া ফিরিয়ে আনুন, ${alarm.label}"
-                                    }
-                                    .padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "ফিরিয়ে আনুন",
-                                    color = colors.accentTextOnTint,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    } else {
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
                                 .clip(CircleShape)
-                                .applePressScale(onClick = onSkipNext)
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.Button
-                                    contentDescription = "শুধু পরেরবার বাদ দিন, ${alarm.label}"
-                                }
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .background(colors.surface)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                "শুধু পরেরবার বাদ দিন",
-                                color = colors.secondary,
+                                text = "পরেরবার বাদ যাবে",
+                                style = TextStyle(
+                                    color = colors.accentTextOnTint,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(CircleShape)
+                                .applePressScale(onClick = onUndoSkip)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Button
+                                    contentDescription = "বাদ দেওয়া ফিরিয়ে আনুন, ${alarm.label}"
+                                }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "ফিরিয়ে আনুন",
+                                color = colors.accent,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -627,73 +569,72 @@ private fun AlarmCard(
             }
 
             Spacer(Modifier.width(12.dp))
-            // Fixed-width trailing column: toggle + test always reserve the
-            // same space, so the time text width is predictable.
-            Column(
-                modifier = Modifier.width(64.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            AppleCheckToggle(
+                checked = alarm.enabled,
+                onCheckedChange = onToggle,
+                contentDescription = "${alarm.label} অ্যালার্ম"
+            )
+        }
+
+        // Long-press action bar: Test, Skip (if repeating), Edit, Delete.
+        if (showActions) {
+            HorizontalDivider(
+                color = colors.divider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                AppleCheckToggle(
-                    checked = alarm.enabled,
-                    onCheckedChange = onToggle,
-                    contentDescription = "${alarm.label} অ্যালার্ম"
-                )
-                Row(
+                Box(
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .clip(CircleShape)
-                        .background(if (alarm.enabled) colors.mintSurface else colors.chipNeutral)
-                        .applePressScale(onClick = {
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .applePressScale(pressedScale = 0.97f, onClick = {
+                            showActions = false
                             haptics.impactMedium()
                             onTest()
                         })
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = "টেস্ট অ্যালার্ম বাজান, ${alarm.label}"
-                        }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        GlassIcons.Play,
-                        contentDescription = null,
-                        tint = if (alarm.enabled) colors.accentTextOnTint else colors.ink,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Text(
-                        "টেস্ট",
-                        style = TextStyle(
-                            color = if (alarm.enabled) colors.accentTextOnTint else colors.ink,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(GlassIcons.Play, contentDescription = null, tint = colors.accent, modifier = Modifier.size(12.dp))
+                        Text("টেস্ট", color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
                 }
-            }
-        }
-
-        // Long-press actions, inside the card behind a hairline separator.
-        if (showActions) {
-            HorizontalDivider(
-                color = colors.divider,
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(start = 16.dp)
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                if (alarm.enabled && alarm.repeatDays.isNotEmpty() && !skipActive) {
+                    Box(modifier = Modifier.width(0.5.dp).height(24.dp).background(colors.divider))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .applePressScale(pressedScale = 0.97f, onClick = {
+                                showActions = false
+                                onSkipNext()
+                            })
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "শুধু পরেরবার বাদ দিন, ${alarm.label}"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("বাদ দিন", color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    }
+                }
+                Box(modifier = Modifier.width(0.5.dp).height(24.dp).background(colors.divider))
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .applePressScale(pressedScale = 0.98f, onClick = {
+                        .heightIn(min = 48.dp)
+                        .applePressScale(pressedScale = 0.97f, onClick = {
                             showActions = false
                             onClick()
                         })
@@ -703,27 +644,14 @@ private fun AlarmCard(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        "সম্পাদনা",
-                        color = colors.ink,
-                        fontSize = 15.sp,
-                        lineHeight = 21.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Text("সম্পাদনা", color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
-                Box(
-                    modifier = Modifier
-                        .width(0.5.dp)
-                        .height(28.dp)
-                        .background(colors.divider)
-                )
+                Box(modifier = Modifier.width(0.5.dp).height(24.dp).background(colors.divider))
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .applePressScale(pressedScale = 0.98f, onClick = {
+                        .heightIn(min = 48.dp)
+                        .applePressScale(pressedScale = 0.97f, onClick = {
                             showActions = false
                             haptics.impactMedium()
                             onDelete()
@@ -734,26 +662,7 @@ private fun AlarmCard(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            GlassIcons.Trash,
-                            contentDescription = null,
-                            tint = colors.danger,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            "মুছুন",
-                            color = colors.danger,
-                            fontSize = 15.sp,
-                            lineHeight = 21.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Text("মুছুন", color = colors.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -1296,9 +1205,12 @@ private fun SettingsGroupCard(title: String, content: @Composable () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(20.dp))
                 .background(colors.surface)
-                .border(0.5.dp, colors.border, RoundedCornerShape(16.dp))
+                .then(
+                    if (!colors.isLight) Modifier.border(0.5.dp, colors.border, RoundedCornerShape(20.dp))
+                    else Modifier
+                )
         ) {
             content()
         }

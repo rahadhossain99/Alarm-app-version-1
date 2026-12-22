@@ -107,39 +107,24 @@ fun AppleCheckToggle(
         label = "toggleTrack"
     )
     val thumbWidth by animateDpAsState(
-        targetValue = if (isPressed) 32.dp else 26.dp,
+        targetValue = if (isPressed) 32.dp else 27.dp,
         animationSpec = AppleMotion.togglePill(),
         label = "thumbWidth"
     )
     val thumbOffset by animateDpAsState(
         targetValue = when {
-            checked && isPressed -> 16.dp
-            checked -> 22.dp
+            checked && isPressed -> 15.dp
+            checked -> 20.dp
             else -> 0.dp
         },
         animationSpec = AppleMotion.togglePill(),
         label = "toggleThumb"
     )
-    val checkScale by animateFloatAsState(
-        targetValue = if (checked) 1f else 0.35f,
-        animationSpec = AppleMotion.checkmarkPop(),
-        label = "checkScale"
-    )
-    val checkAlpha by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = tween(120),
-        label = "checkAlpha"
-    )
-    val checkRotation by animateFloatAsState(
-        targetValue = if (checked) 0f else -28f,
-        animationSpec = AppleMotion.checkmarkPop(),
-        label = "checkRot"
-    )
 
-    // 44dp tall touch target; the visible track stays 54x32 centered inside.
+    // 44dp tall touch target; the visible track is authentic iOS 51x31dp centered inside.
     Box(
         modifier = modifier
-            .size(width = 54.dp, height = 44.dp)
+            .size(width = 51.dp, height = 44.dp)
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
                 toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
@@ -208,35 +193,25 @@ fun AppleCheckToggle(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 54.dp, height = 32.dp)
+                .size(width = 51.dp, height = 31.dp)
                 .clip(CircleShape)
                 .background(trackColor)
-                .padding(3.dp)
+                .padding(2.dp)
         ) {
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .width(thumbWidth)
-                .height(26.dp)
-                .shadow(4.dp, CircleShape, ambientColor = colors.shadowColor.copy(alpha = 0.16f), spotColor = colors.shadowColor.copy(alpha = 0.09f))
-                .clip(CircleShape)
-                .background(colors.thumb),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = GlassIcons.Check,
-                contentDescription = null,
-                tint = colors.toggleOn,
+            Box(
                 modifier = Modifier
-                    .size(14.dp)
-                    .graphicsLayer {
-                        scaleX = checkScale
-                        scaleY = checkScale
-                        alpha = checkAlpha
-                        rotationZ = checkRotation
-                    }
+                    .offset(x = thumbOffset)
+                    .width(thumbWidth)
+                    .height(27.dp)
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = CircleShape,
+                        ambientColor = colors.shadowColor.copy(alpha = 0.14f),
+                        spotColor = colors.shadowColor.copy(alpha = 0.12f)
+                    )
+                    .clip(CircleShape)
+                    .background(colors.thumb)
             )
-        }
         }
     }
 }
@@ -253,6 +228,7 @@ fun GlassEmeraldSlider(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalAppleColors.current
+    val haptics = LocalAppleHaptics.current
     var isDragging by remember { mutableStateOf(false) }
     var lastStep by remember { mutableIntStateOf(if (value.isFinite()) value.roundToInt() else 0) }
     val currentOnValueChange by rememberUpdatedState(onValueChange)
@@ -296,6 +272,7 @@ fun GlassEmeraldSlider(
                     val step = mapped.roundToInt()
                     if (step != lastStep) {
                         lastStep = step
+                        haptics.tick()
                     }
                     currentOnValueChange(mapped)
                 }
@@ -401,6 +378,7 @@ fun FloatingGlassBottomBar(
 ) {
     val colors = LocalAppleColors.current
     val glassConfig = LocalAppleGlassConfig.current
+    val haptics = LocalAppleHaptics.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
@@ -408,21 +386,21 @@ fun FloatingGlassBottomBar(
     val tabs = AlarmTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
-    val barHeight = 66.dp
-    val sidePad = 6.dp
+    val barHeight = 62.dp
+    val sidePad = 4.dp
     val sidePadPx = with(density) { sidePad.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 21.dp)
             .height(barHeight)
             .appleLiquidGlass(
                 backdrop = backdrop,
                 config = glassConfig,
                 cornerRadius = barHeight / 2f,
-                blurRadiusOverride = glassConfig.blurRadiusDp.dp.coerceIn(12.dp, 20.dp),
-                shadowElevation = 16.dp
+                blurRadiusOverride = glassConfig.blurRadiusDp.dp.coerceIn(16.dp, 24.dp),
+                shadowElevation = 18.dp
             )
     ) {
         val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -503,12 +481,14 @@ fun FloatingGlassBottomBar(
                                 val nearest = (next / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
                                 if (nearest != lastHapticTab) {
                                     lastHapticTab = nearest
+                                    haptics.tick()
                                 }
                             }
 
                             val vx = tracker.calculateVelocity().x
                             val projected = puckOffsetPx.value + vx * 0.11f
                             val targetIdx = (projected / tabWidthPx).roundToInt().coerceIn(0, tabs.lastIndex)
+                            if (targetIdx != lastHapticTab) haptics.tick()
                             lastHapticTab = targetIdx
                             isDraggingOrPressed = false
                             currentOnSelectTab(tabs[targetIdx])
@@ -536,6 +516,7 @@ fun FloatingGlassBottomBar(
                             ) {
                                 val tappedIdx = ((down.position.x - sidePadPx) / tabWidthPx)
                                     .toInt().coerceIn(0, tabs.lastIndex)
+                                if (tappedIdx != lastHapticTab) haptics.tick()
                                 lastHapticTab = tappedIdx
                                 currentOnSelectTab(tabs[tappedIdx])
                                 scope.launch {
@@ -557,11 +538,11 @@ fun FloatingGlassBottomBar(
                     }
                 }
         ) {
-            // Draggable Liquid Glass Active Puck
+            // Draggable Liquid Glass Active Puck (concentric neutral frosted capsule)
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = sidePad + 3.dp)
+                    .padding(start = sidePad + 2.dp)
                     .graphicsLayer {
                         translationX = puckOffsetPx.value
                         scaleX = puckScaleX.value
@@ -570,34 +551,31 @@ fun FloatingGlassBottomBar(
                     .width(puckWidthDp)
                     .height(54.dp)
                     .shadow(
-                        elevation = (2f + 10f * activeLift).dp,
+                        elevation = (1f + 8f * activeLift).dp,
                         shape = CircleShape,
-                        ambientColor = colors.accent.copy(alpha = 0.16f + 0.14f * activeLift),
-                        spotColor = colors.shadowColor.copy(alpha = 0.11f)
+                        ambientColor = colors.shadowColor.copy(alpha = 0.08f + 0.10f * activeLift),
+                        spotColor = colors.shadowColor.copy(alpha = 0.06f + 0.08f * activeLift)
                     )
                     .clip(CircleShape)
                     .drawBehind {
-                        // Resting: soft orange-tint pill. Lifted/dragging: translucent glass lens with bright rim!
-                        val restFill = colors.puck
-                        val liftAlpha = 0.50f * activeLift
-                        val baseAlpha = if (colors.isLight) 0.78f else 0.72f
-                        drawRect(color = restFill.copy(alpha = (baseAlpha - 0.30f * activeLift).coerceIn(0.42f, 0.85f)))
+                        // Resting: calm neutral iOS frosted lens. Lifted/dragging: crisp specular glass lens!
+                        drawRect(color = colors.puck)
                         if (activeLift > 0.02f) {
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    0.0f to colors.thumb.copy(alpha = 0.55f * activeLift),
-                                    0.5f to colors.accent.copy(alpha = 0.08f * activeLift),
-                                    1.0f to colors.thumb.copy(alpha = 0.30f * activeLift)
+                                    0.0f to colors.thumb.copy(alpha = (if (colors.isLight) 0.55f else 0.24f) * activeLift),
+                                    0.5f to colors.thumb.copy(alpha = 0.04f * activeLift),
+                                    1.0f to colors.thumb.copy(alpha = (if (colors.isLight) 0.30f else 0.12f) * activeLift)
                                 )
                             )
                         }
-                        val rimStroke = 1.dp.toPx()
+                        val rimStroke = 0.75.dp.toPx()
                         drawRoundRect(
                             brush = Brush.linearGradient(
                                 listOf(
-                                    colors.thumb.copy(alpha = 0.45f + 0.50f * activeLift),
-                                    colors.accent.copy(alpha = 0.14f + 0.24f * activeLift),
-                                    colors.thumb.copy(alpha = 0.35f + 0.45f * activeLift)
+                                    colors.thumb.copy(alpha = (if (colors.isLight) 0.65f else 0.28f) + 0.30f * activeLift),
+                                    colors.thumb.copy(alpha = 0.08f + 0.14f * activeLift),
+                                    colors.thumb.copy(alpha = (if (colors.isLight) 0.45f else 0.18f) + 0.25f * activeLift)
                                 )
                             ),
                             topLeft = Offset(rimStroke / 2f, rimStroke / 2f),
@@ -618,7 +596,7 @@ fun FloatingGlassBottomBar(
                 tabs.forEachIndexed { idx, tab ->
                     val distance = abs((puckOffsetPx.value / tabWidthPx) - idx).coerceIn(0f, 1f)
                     val activeFactor = 1f - distance
-                    val tint = if (activeFactor > 0.5f) colors.accentTextOnTint else colors.secondary
+                    val tint = if (activeFactor > 0.5f) colors.accent else colors.ink.copy(alpha = 0.68f)
                     val iconScale = 1f + 0.10f * activeFactor
                     val vector = when (tab) {
                         AlarmTab.ALARMS -> GlassIcons.AlarmClock

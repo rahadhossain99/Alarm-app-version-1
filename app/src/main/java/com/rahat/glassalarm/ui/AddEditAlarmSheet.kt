@@ -329,13 +329,7 @@ fun AddEditAlarmSheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .shadow(
-                                    8.dp,
-                                    CircleShape,
-                                    ambientColor = colors.accent.copy(alpha = 0.30f),
-                                    spotColor = colors.accent.copy(alpha = 0.30f)
-                                )
+                                .heightIn(min = 38.dp)
                                 .clip(CircleShape)
                                 .background(colors.accent)
                                 .applePressScale(glassBulge = true, onClick = { saveAndClose() })
@@ -343,15 +337,15 @@ fun AddEditAlarmSheet(
                                     role = Role.Button
                                     contentDescription = "সেভ"
                                 }
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
+                                .padding(horizontal = 18.dp, vertical = 7.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "সেভ",
                                 color = colors.onAccent,
-                                fontSize = 17.sp,
-                                lineHeight = 23.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -466,18 +460,19 @@ fun AddEditAlarmSheet(
                 SectionTitle("কোন কোন দিন বাজবে")
                 Spacer(modifier = Modifier.height(8.dp))
                 GroupCard {
-                    FlowRow(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 12.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         DAY_CHIPS.forEach { (dayConst, shortBn) ->
                             val selected = dayConst in repeatDays
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .weight(1f)
+                                    .height(42.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) colors.accent else colors.chipNeutral)
                                     .applePressScale(glassBulge = true, onClick = {
@@ -496,9 +491,9 @@ fun AddEditAlarmSheet(
                                 Text(
                                     text = shortBn,
                                     color = if (selected) colors.onAccent else colors.ink,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -587,9 +582,12 @@ private fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(colors.surface)
-            .border(0.5.dp, colors.border, RoundedCornerShape(16.dp)),
+            .then(
+                if (!colors.isLight) Modifier.border(0.5.dp, colors.border, RoundedCornerShape(20.dp))
+                else Modifier
+            ),
         content = content
     )
 }
@@ -628,27 +626,29 @@ fun IosWheelTimePicker(
     var curIsPm by remember { mutableStateOf(initialIsPm) }
     val currentOnTimeChange by rememberUpdatedState(onTimeChange)
 
-    val rowHeight = 48.dp
+    val rowHeight = 46.dp
     val pickerHeight = rowHeight * 5
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(pickerHeight)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(colors.surface)
-            .border(0.5.dp, colors.border, RoundedCornerShape(16.dp)),
+            .then(
+                if (!colors.isLight) Modifier.border(0.5.dp, colors.border, RoundedCornerShape(20.dp))
+                else Modifier
+            ),
         contentAlignment = Alignment.Center
     ) {
-        // Selection lens across the centre row
+        // Authentic iOS neutral selection lens across the centre row (no orange tint/border)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .height(rowHeight)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.mintSurface)
-                .border(0.5.dp, colors.borderActive, RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp)
+                .height(rowHeight - 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.puck)
         )
 
         Row(
@@ -716,6 +716,30 @@ fun IosWheelTimePicker(
                 }
             )
         }
+
+        // Top and bottom soft fade masks (authentic UIPickerView depth, zero offscreen DstIn cost)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight * 1.35f)
+                .align(Alignment.TopCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(colors.surface, colors.surface.copy(alpha = 0f))
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(rowHeight * 1.35f)
+                .align(Alignment.BottomCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(colors.surface.copy(alpha = 0f), colors.surface)
+                    )
+                )
+        )
     }
 }
 
