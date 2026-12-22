@@ -147,40 +147,40 @@ fun Modifier.appleLiquidGlass(
             }
             val sheenBrush = if (colors.isLight) {
                 Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.38f * safeSheen),
-                    0.38f to Color.White.copy(alpha = 0.18f * safeSheen),
-                    0.72f to Color.White.copy(alpha = 0.12f * safeSheen),
-                    1.00f to Color.White.copy(alpha = 0.26f * safeSheen)
+                    0.00f to Color.White.copy(alpha = 0.52f * safeSheen),
+                    0.35f to Color.White.copy(alpha = 0.28f * safeSheen),
+                    0.75f to Color.White.copy(alpha = 0.20f * safeSheen),
+                    1.00f to Color.White.copy(alpha = 0.34f * safeSheen)
                 )
             } else {
                 Brush.verticalGradient(
-                    0.00f to Color.White.copy(alpha = 0.18f * safeSheen),
-                    0.45f to Color.White.copy(alpha = 0.08f * safeSheen),
-                    1.00f to Color.Black.copy(alpha = 0.22f * safeSheen)
+                    0.00f to Color.White.copy(alpha = 0.14f * safeSheen),
+                    0.45f to Color(0xFF1C1C1E).copy(alpha = 0.38f * safeSheen),
+                    1.00f to Color.Black.copy(alpha = 0.32f * safeSheen)
                 )
             }
-            val innerInset = 1.dp.toPx()
+            val innerInset = 0.75.dp.toPx()
             val innerSize = Size((w - innerInset * 2f).coerceAtLeast(0f), (h - innerInset * 2f).coerceAtLeast(0f))
             val innerCorner = CornerRadius((r - innerInset).coerceAtLeast(0f))
-            val innerStroke = Stroke(width = 0.8.dp.toPx())
+            val innerStroke = Stroke(width = 0.75.dp.toPx())
             val innerBrush = Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (colors.isLight) 0.62f else 0.30f),
-                0.5f to Color.Transparent,
-                1.0f to Color.White.copy(alpha = if (colors.isLight) 0.35f else 0.14f)
+                0.0f to Color.White.copy(alpha = if (colors.isLight) 0.75f else 0.26f),
+                0.45f to Color.Transparent,
+                1.0f to Color.White.copy(alpha = if (colors.isLight) 0.28f else 0.12f)
             )
-            val rimStrokeWidth = 1.15.dp.toPx()
+            val rimStrokeWidth = 0.9.dp.toPx()
             val rimStroke = Stroke(width = rimStrokeWidth)
             val rimSize = Size((w - rimStrokeWidth).coerceAtLeast(0f), (h - rimStrokeWidth).coerceAtLeast(0f))
             val rimBrush = Brush.linearGradient(
-                0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.82f else 0.64f) * safeRim),
-                0.28f to Color.White.copy(alpha = (if (colors.isLight) 0.34f else 0.24f) * safeRim),
-                0.55f to Color.Black.copy(alpha = 0.10f * safeRim),
-                0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.42f else 0.28f) * safeRim),
-                1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.72f else 0.56f) * safeRim),
+                0.00f to Color.White.copy(alpha = (if (colors.isLight) 0.92f else 0.54f) * safeRim),
+                0.30f to Color.White.copy(alpha = (if (colors.isLight) 0.42f else 0.20f) * safeRim),
+                0.55f to (if (colors.isLight) Color.Black.copy(alpha = 0.06f * safeRim) else Color.White.copy(alpha = 0.06f * safeRim)),
+                0.82f to Color.White.copy(alpha = (if (colors.isLight) 0.46f else 0.22f) * safeRim),
+                1.00f to Color.White.copy(alpha = (if (colors.isLight) 0.78f else 0.44f) * safeRim),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             )
-            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.84f) else Color(0xFF1C1C1E).copy(alpha = 0.86f)
+            val fallbackColor = if (colors.isLight) Color.White.copy(alpha = 0.88f) else Color(0xFF1C1C1E).copy(alpha = 0.86f)
 
             onDrawBehind {
                 if (w <= 1f || h <= 1f) return@onDrawBehind

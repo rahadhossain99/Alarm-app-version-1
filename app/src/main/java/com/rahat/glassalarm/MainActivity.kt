@@ -506,14 +506,14 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
 
-                        // Contextual Single-Row Top Header Pill (zero overlap!)
-                        val (headerIcon, headerTitle) = when (selectedTab) {
-                            AlarmTab.ALARMS -> GlassIcons.Bell to (if (headerCollapsed) "অ্যালার্ম" else "গ্লাস অ্যালার্ম")
-                            AlarmTab.SOUNDS -> GlassIcons.MusicTone to (if (headerCollapsed) "সাউন্ড" else "গ্লাস অ্যালার্ম")
-                            AlarmTab.SETTINGS -> GlassIcons.SettingsGear to (if (headerCollapsed) "সেটিংস" else "গ্লাস অ্যালার্ম")
+                        // iOS 26 Collapsing Header: clean large title at top, compact Liquid Glass pill only when scrolled!
+                        val collapsedTitle = when (selectedTab) {
+                            AlarmTab.ALARMS -> "অ্যালার্ম"
+                            AlarmTab.SOUNDS -> "সাউন্ড"
+                            AlarmTab.SETTINGS -> "সেটিংস"
                         }
 
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
@@ -522,31 +522,32 @@ class MainActivity : ComponentActivity() {
                                     start = GlassHeaderMetrics.HorizontalMargin,
                                     end = GlassHeaderMetrics.HorizontalMargin
                                 )
-                                .height(GlassHeaderMetrics.PillHeight),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .height(GlassHeaderMetrics.PillHeight)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .height(GlassHeaderMetrics.PillHeight)
-                                    .appleLiquidGlass(
-                                        backdrop = backdrop,
-                                        config = glassConfig,
-                                        cornerRadius = 23.dp,
-                                        blurRadiusOverride = 12.dp,
-                                        shadowElevation = 8.dp,
-                                        sheenMultiplier = 0.92f
-                                    )
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = headerCollapsed,
+                                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.cardPress()),
+                                exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.92f),
+                                modifier = Modifier.align(Alignment.Center)
                             ) {
-                                Icon(headerIcon, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
-                                AnimatedContent(targetState = headerTitle, label = "headerTitle") { title ->
+                                Box(
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .appleLiquidGlass(
+                                            backdrop = backdrop,
+                                            config = glassConfig,
+                                            cornerRadius = 20.dp,
+                                            blurRadiusOverride = 16.dp,
+                                            shadowElevation = 8.dp,
+                                            sheenMultiplier = 0.95f
+                                        )
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
-                                        text = title,
+                                        text = collapsedTitle,
                                         color = colors.ink,
-                                        fontSize = 15.sp,
+                                        fontSize = 16.sp,
                                         lineHeight = 20.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -557,20 +558,21 @@ class MainActivity : ComponentActivity() {
 
                             AnimatedVisibility(
                                 visible = selectedTab == AlarmTab.ALARMS,
-                                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.90f, animationSpec = AppleMotion.cardPress()),
-                                exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.90f)
+                                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.cardPress()),
+                                exit = fadeOut(tween(100)) + scaleOut(targetScale = 0.88f),
+                                modifier = Modifier.align(Alignment.CenterEnd)
                             ) {
-                                Row(
+                                Box(
                                     modifier = Modifier
-                                        .height(GlassHeaderMetrics.PillHeight)
-                                        .shadow(
-                                            elevation = 10.dp,
-                                            shape = CircleShape,
-                                            ambientColor = colors.accent.copy(alpha = 0.30f),
-                                            spotColor = colors.accent.copy(alpha = 0.36f)
+                                        .size(GlassHeaderMetrics.PillHeight)
+                                        .appleLiquidGlass(
+                                            backdrop = backdrop,
+                                            config = glassConfig,
+                                            cornerRadius = GlassHeaderMetrics.PillHeight / 2f,
+                                            blurRadiusOverride = 16.dp,
+                                            shadowElevation = 10.dp,
+                                            sheenMultiplier = 0.95f
                                         )
-                                        .clip(CircleShape)
-                                        .background(colors.accent)
                                         .applePressScale(glassBulge = true, onClick = {
                                             editingAlarm = null
                                             showEditor = true
@@ -578,13 +580,15 @@ class MainActivity : ComponentActivity() {
                                         .semantics(mergeDescendants = true) {
                                             role = Role.Button
                                             contentDescription = "নতুন অ্যালার্ম যোগ করুন"
-                                        }
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(GlassIcons.Plus, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(18.dp))
-                                    Text("নতুন", color = colors.onAccent, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                    Icon(
+                                        GlassIcons.Plus,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                             }
                         }

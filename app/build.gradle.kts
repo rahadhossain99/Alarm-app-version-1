@@ -17,8 +17,8 @@ android {
         applicationId = "com.rahat.glassalarm"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.5.1"
+        versionCode = 12
+        versionName = "2.7.0"
 
         vectorDrawables {
             useSupportLibrary = true

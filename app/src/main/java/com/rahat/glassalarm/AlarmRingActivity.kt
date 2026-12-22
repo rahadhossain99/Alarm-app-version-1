@@ -277,17 +277,17 @@ class AlarmRingActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             if (snoozesLeft > 0) {
-                                // Translucent grey snooze button on the dark ringing surface
+                                // Authentic iOS pill snooze button on dark ringing surface
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(58.dp)
-                                        .clip(RoundedCornerShape(20.dp))
+                                        .height(56.dp)
+                                        .clip(CircleShape)
                                         .background(Color.White.copy(alpha = 0.14f))
                                         .border(
                                             0.5.dp,
                                             Color.White.copy(alpha = 0.18f),
-                                            RoundedCornerShape(20.dp)
+                                            CircleShape
                                         )
                                         .applePressScale(glassBulge = true, onClick = {
                                             haptics.impactMedium()
@@ -413,17 +413,17 @@ private fun AppleSlideToStopTrack(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(trackHeight)
-                .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = colors.accent.copy(alpha = 0.24f))
-                .clip(RoundedCornerShape(20.dp))
+                .shadow(10.dp, CircleShape, ambientColor = colors.accent.copy(alpha = 0.22f))
+                .clip(CircleShape)
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            colors.accent.copy(alpha = 0.18f),
-                            colors.accent.copy(alpha = 0.30f)
+                            colors.accent.copy(alpha = 0.20f),
+                            colors.accent.copy(alpha = 0.34f)
                         )
                     )
                 )
-                .border(0.5.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                .border(0.75.dp, colors.accent.copy(alpha = 0.40f), CircleShape)
                 .padding(trackPad),
             contentAlignment = Alignment.CenterStart
         ) {

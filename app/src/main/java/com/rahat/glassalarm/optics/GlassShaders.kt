@@ -27,14 +27,14 @@ enum class GlassRenderTier {
 @Immutable
 data class AppleGlassConfig(
     val style: GlassStylePreset = GlassStylePreset.LIQUID,
-    // Liquid glass is chrome-only (tab bar / header pill / floating controls);
-    // keep it calm: neutral saturation, gentle refraction and dispersion.
-    val blurRadiusDp: Float = 16f,
-    val scrollBlurRadiusDp: Float = 14f,
-    val refractionPercent: Float = 24f,
-    val saturation: Float = 1.0f,
-    val dispersion: Float = 0.01f,
-    val bevelPx: Float = 20f
+    // Tuned from Kyant0/AndroidLiquidGlass + kizaki-r/compose-liquid-glass
+    // + conorluddy/LiquidGlassReference (chrome-only floating controls).
+    val blurRadiusDp: Float = 18f,
+    val scrollBlurRadiusDp: Float = 16f,
+    val refractionPercent: Float = 36f,
+    val saturation: Float = 1.24f,
+    val dispersion: Float = 0.018f,
+    val bevelPx: Float = 24f
 )
 
 fun resolveGlassRenderTier(context: Context, preset: GlassStylePreset): GlassRenderTier {
@@ -63,12 +63,18 @@ float sdRoundedBox(float2 p, float2 b, float r) {
 }
 
 float2 calcNormal(float2 p, float2 b, float r) {
-    float e = 1.5;
+    float e = 1.0;
     float dx = sdRoundedBox(p + float2(e, 0.0), b, r) - sdRoundedBox(p - float2(e, 0.0), b, r);
     float dy = sdRoundedBox(p + float2(0.0, e), b, r) - sdRoundedBox(p - float2(0.0, e), b, r);
     float2 g = float2(dx, dy);
     float len = max(length(g), 0.0001);
     return g / len;
+}
+
+// Kyant0 circular lens profile: crisp optical curvature across the bevel band
+float circleMap(float x) {
+    float t = clamp(x, 0.0, 1.0);
+    return 1.0 - sqrt(max(0.0, 1.0 - t * t));
 }
 
 half4 main(float2 fragCoord) {
@@ -77,28 +83,36 @@ half4 main(float2 fragCoord) {
     float r = min(cornerRadius, min(halfSize.x, halfSize.y));
     float d = sdRoundedBox(p, halfSize, r);
 
-    float edgeMask = smoothstep(-bevelWidth, 0.0, d);
-    float lens = edgeMask * edgeMask;
+    float band = max(bevelWidth, 1.0);
+    float t = clamp(-d / band, 0.0, 1.0);
+    float bend = circleMap(1.0 - t);
 
     float2 n = calcNormal(p, halfSize, r);
-    float2 offset = n * (lens * refractionPx);
+    float2 disp = n * (bend * refractionPx);
 
-    float2 zoomed = halfSize + p * (1.0 - 0.020 * (1.0 - edgeMask));
-    float2 baseUv = clamp(zoomed - offset, float2(0.0), resolution);
+    // Subtle interior magnification without warping flat centers
+    float2 baseUv = clamp(fragCoord - disp, float2(0.0), resolution);
 
-    float2 dispVec = n * (lens * refractionPx * dispersion);
-    half4 colR = content.eval(clamp(baseUv - dispVec, float2(0.0), resolution));
-    half4 colG = content.eval(baseUv);
-    half4 colB = content.eval(clamp(baseUv + dispVec, float2(0.0), resolution));
-    half3 rgb = half3(colR.r, colG.g, colB.b);
+    // Corner-weighted dispersion (strongest on curved corners, clean on straight edges)
+    float cornerWeight = clamp(abs((p.x * p.y) / max(halfSize.x * halfSize.y, 1.0)) * 2.2, 0.0, 1.0);
+    float2 dispVec = disp * (dispersion * 14.0 * cornerWeight);
 
-    float2 lightDir = normalize(float2(-0.65, -0.76));
-    float specTop = pow(max(dot(n, lightDir), 0.0), 3.0) * edgeMask;
-    float specBot = pow(max(dot(n, -lightDir), 0.0), 5.0) * edgeMask * 0.55;
-    float rimGlow = (specTop * 0.34 + specBot * 0.22) * (isDark > 0.5 ? 1.15 : 0.90);
+    // 7-band Gaussian-weighted spectral sampling (avoids 3-channel RGB ghosting)
+    half3 rgb = half3(0.0);
+    rgb += content.eval(clamp(baseUv + dispVec * 1.00, float2(0.0), resolution)).rgb * half3(0.28, 0.00, 0.00);
+    rgb += content.eval(clamp(baseUv + dispVec * 0.66, float2(0.0), resolution)).rgb * half3(0.36, 0.14, 0.00);
+    rgb += content.eval(clamp(baseUv + dispVec * 0.33, float2(0.0), resolution)).rgb * half3(0.24, 0.36, 0.00);
+    rgb += content.eval(baseUv).rgb                                                 * half3(0.12, 0.36, 0.12);
+    rgb += content.eval(clamp(baseUv - dispVec * 0.33, float2(0.0), resolution)).rgb * half3(0.00, 0.14, 0.24);
+    rgb += content.eval(clamp(baseUv - dispVec * 0.66, float2(0.0), resolution)).rgb * half3(0.00, 0.00, 0.36);
+    rgb += content.eval(clamp(baseUv - dispVec * 1.00, float2(0.0), resolution)).rgb * half3(0.00, 0.00, 0.28);
 
-    float botShade = (isDark < 0.5) ? (pow(max(dot(n, -lightDir), 0.0), 2.5) * edgeMask * 0.055) : 0.0;
-    rgb += half3(rimGlow - botShade);
+    // kizaki-r Fresnel rim fix: gentle light-mode Fresnel (0.10) eliminates middle dark band
+    float fresnelStrength = (isDark > 0.5) ? 0.22 : 0.10;
+    float topBias = 0.55 + 0.45 * clamp(-p.y / max(halfSize.y, 1.0), -1.0, 1.0);
+    float rim = bend * fresnelStrength * topBias + (1.0 - smoothstep(0.8, 2.5, -d)) * fresnelStrength * 0.60 * topBias;
+
+    rgb += half3(rim);
     return half4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 """
@@ -122,7 +136,7 @@ fun buildBackdropRenderEffect(
 ): AndroidRenderEffect {
     // Clamp every knob so a stray config can never produce heavy saturation,
     // extreme refraction, or a NaN/Infinity render effect.
-    val safeSaturation = if (saturation.isFinite()) saturation.coerceIn(0.85f, 1.10f) else 1f
+    val safeSaturation = if (saturation.isFinite()) saturation.coerceIn(0.85f, 1.30f) else 1.12f
     val safeRefractionPx = if (refractionPx.isFinite()) refractionPx.coerceIn(0f, 16f) else 0f
     val safeDispersion = if (dispersion.isFinite()) dispersion.coerceIn(0f, 0.05f) else 0f
     val safeBevelPx = if (bevelPx.isFinite()) bevelPx.coerceIn(0f, 48f) else 0f
