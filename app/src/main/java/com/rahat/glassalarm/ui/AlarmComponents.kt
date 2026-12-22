@@ -386,15 +386,25 @@ fun FloatingGlassBottomBar(
     val tabs = AlarmTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
-    val barHeight = 62.dp
+    val barHeight = 64.dp
     val sidePad = 4.dp
     val sidePadPx = with(density) { sidePad.toPx() }
+    var barPressed by remember { mutableStateOf(false) }
+    val barScale by animateFloatAsState(
+        targetValue = if (barPressed) 1.025f else 1f,
+        animationSpec = AppleMotion.puckDeform(),
+        label = "barPressScale"
+    )
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 21.dp)
             .height(barHeight)
+            .graphicsLayer {
+                scaleX = barScale
+                scaleY = barScale
+            }
             .appleLiquidGlass(
                 backdrop = backdrop,
                 config = glassConfig,
@@ -444,10 +454,11 @@ fun FloatingGlassBottomBar(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val tracker = VelocityTracker().apply { addPosition(down.uptimeMillis, down.position) }
                         isDraggingOrPressed = true
+                        barPressed = true
 
                         scope.launch {
-                            puckScaleX.animateTo(1.08f, AppleMotion.puckDeform())
-                            puckScaleY.animateTo(1.16f, AppleMotion.puckDeform())
+                            puckScaleX.animateTo(1.12f, AppleMotion.puckDeform())
+                            puckScaleY.animateTo(1.18f, AppleMotion.puckDeformY())
                         }
 
                         var isDragging = false
@@ -530,9 +541,10 @@ fun FloatingGlassBottomBar(
                         }
                       } finally {
                         isDraggingOrPressed = false
+                        barPressed = false
                         scope.launch {
                             puckScaleX.animateTo(1f, AppleMotion.puckDeform())
-                            puckScaleY.animateTo(1f, AppleMotion.puckDeform())
+                            puckScaleY.animateTo(1f, AppleMotion.puckDeformY())
                         }
                       }
                     }
@@ -549,7 +561,7 @@ fun FloatingGlassBottomBar(
                         scaleY = puckScaleY.value
                     }
                     .width(puckWidthDp)
-                    .height(54.dp)
+                    .height(56.dp)
                     .shadow(
                         elevation = (1f + 8f * activeLift).dp,
                         shape = CircleShape,

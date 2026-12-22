@@ -54,8 +54,9 @@ fun <T> iosSpring(duration: Float = 0.42f, bounce: Float = 0.0f): SpringSpec<T> 
 object AppleMotion {
     fun <T> tabSlide(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 380f)
     fun <T> tabFadeScale(): SpringSpec<T> = spring(dampingRatio = 0.90f, stiffness = 420f)
-    fun <T> puckSnap(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 460f)
-    fun <T> puckDeform(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 650f)
+    fun <T> puckSnap(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 420f)
+    fun <T> puckDeform(): SpringSpec<T> = spring(dampingRatio = 0.62f, stiffness = 280f)
+    fun <T> puckDeformY(): SpringSpec<T> = spring(dampingRatio = 0.70f, stiffness = 260f)
     fun <T> sliderThumb(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 700f)
     fun <T> togglePill(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 620f)
     fun <T> checkmarkPop(): SpringSpec<T> = spring(dampingRatio = 0.76f, stiffness = 520f)
